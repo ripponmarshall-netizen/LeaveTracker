@@ -7,38 +7,32 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready --health-interval 5s
-          --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
       - name: Leave maths and wording
         run: node logic.test.js
       - name: Files the site needs
         run: |
           python3 -m json.tool manifest.json > /dev/null
           for f in index.html styles.css config.js app.js ui.js data.js logic.js \
-                   vendor/preact-htm.js vendor/supabase.js assets/jfb-crest.png \
+                   vendor/preact-htm.js vendor/firebase.js assets/jfb-crest.png \
                    assets/jfb-crest-96.png assets/jfb-logo.png apple-touch-icon.png \
                    icon-192.png icon-512.png favicon.png; do
             test -s "$f" || { echo "missing: $f"; exit 1; }
           done
-      - name: Database rules (schema run twice, then checked)
-        env:
-          PGPASSWORD: postgres
+      - name: Install the Firebase emulators and a browser
+        run: |
+          npm i --no-save --no-audit --no-fund firebase-tools@15.38.1 firebase@13.4.0 \
+            @firebase/rules-unit-testing@6.0.0 playwright@1.65.2
+          npx playwright install --with-deps chromium
+      - name: Security rules, then the app's data layer, against the emulators
         run: >-
-          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -q
-          -f supabase/test/stub.sql
-          -f supabase/schema.sql
-          -f supabase/schema.sql
-          -f supabase/test/rules.sql
+          npx firebase emulators:exec --only auth,firestore --project demo-leave-tracker
+          "node firebase/test/rules.test.mjs && node firebase/test/app.test.mjs"

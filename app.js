@@ -7,14 +7,14 @@ import {
   Card, SectionHead, SegToggle, AnimatedNumber, Collapse, Ring, AnimatedRow, Modal, ModalHead,
   Field, Switch, Spinner, showToast, ToastHost, askConfirm, ConfirmHost, cx,
   LockIcon, XIcon, SearchIcon, PlusIcon, ArrowLeftIcon, LogoutIcon, RefreshIcon, CalendarIcon,
-  ClockIcon, ShieldIcon, CheckIcon, TrashIcon,
+  ClockIcon, ShieldIcon, CheckIcon, TrashIcon, UploadIcon, DownloadIcon,
 } from "./ui.js";
 import * as L from "./logic.js";
 import { api, DEMO, DEMO_PASSWORD } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "1.0";
+const VERSION = "1.2";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 const CREST = "assets/jfb-crest.png";
 const CREST_SM = "assets/jfb-crest-96.png";
@@ -22,6 +22,22 @@ const LOGO = "assets/jfb-logo.png";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
 const daysWord = (n) => (L.roundHalf(n) === 1 ? "day" : "days");
+const KIND_LIST = L.KIND_KEYS.map((k) => ({ key: k, ...L.KINDS[k] }));
+const kindCls = (kind) => L.KINDS[kind]?.cls || "";
+const NUMPAD = CFG.numericKeypad === false ? "text" : "numeric";
+
+/* The employment-number box. JFB is printed in front, so members type only
+   the digits, on the number pad. A whole number pasted in works too. */
+function EmpNoInput({ value, onInput, big, inputRef, id, ...rest }) {
+  const own = useRef(null);
+  const ref = inputRef || own;
+  return html`<div class=${cx("lt-empwrap", big && "is-big")} onClick=${() => ref.current?.focus()}>
+    <span class="lt-empprefix" aria-hidden="true">${L.EMP_PREFIX}</span>
+    <input id=${id} ref=${ref} class=${cx("lt-input", big ? "lt-empno" : "mono")} value=${value}
+      onInput=${(e) => onInput(e.currentTarget.value.replace(/^\s*(?:jfb)?[\s-]*/i, ""))}
+      inputmode=${NUMPAD} autocomplete="off" autocapitalize="characters" spellcheck=${false} maxlength="10" ...${rest} />
+  </div>`;
+}
 
 /* ------------------------------------------------------------ theme */
 function applyTheme(pref) {
@@ -106,15 +122,16 @@ function DemoBanner({ admin }) {
       <strong>Demo.</strong> Made-up members, saved on this device only.
       ${admin
         ? html` Sign in with any email and the password <strong>${DEMO_PASSWORD}</strong>.`
-        : html` Try employment number <strong>1001</strong>.`}
-      ${" "}Add the Supabase details to <code>config.js</code> to go live.
+        : html` Try employment number <strong>JFB12034</strong>.`}
+      ${" "}Add the Firebase details to <code>config.js</code> to go live.
     </div>
   </div>`;
 }
 
 /* ============================================================ lookup */
 function LookupView({ onFound }) {
-  const [emp, setEmp] = useState(() => localStorage.getItem("lt:emp") || "");
+  // Only the digits are typed; JFB is shown in front of the box.
+  const [emp, setEmp] = useState(() => L.empDigits(localStorage.getItem("lt:emp") || ""));
   const [remember, setRemember] = useState(() => localStorage.getItem("lt:remember") !== "0");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -137,7 +154,7 @@ function LookupView({ onFound }) {
     if (busy) return;
     const n = L.normaliseEmpNo(emp);
     if (!n) return fail("Enter your employment number.");
-    if (!L.isValidEmpNo(n)) return fail("Employment numbers only use letters, numbers and dashes.");
+    if (!L.isValidEmpNo(n)) return fail("Type the 5 digits after JFB, e.g. 14027.");
     setBusy(true);
     setError("");
     try {
@@ -163,14 +180,13 @@ function LookupView({ onFound }) {
       </div>
       <div class="lt-unit">Portland Division</div>
       <h2>Check your leave</h2>
-      <p>Enter your employment number to see your sick and departmental leave, and when your record was last updated.</p>
+      <p>Enter your employment number to see your sick, departmental and vacation leave, and when your record was last updated.</p>
       <form onSubmit=${submit} novalidate>
-        <label class="sr-only" for="emp">Employment number</label>
+        <label class="sr-only" for="emp">Employment number, the digits after JFB</label>
         <div ref=${boxRef}>
-          <input id="emp" ref=${inputRef} class="lt-input lt-empno" value=${emp} placeholder="Employment number"
-            onInput=${(e) => { setEmp(e.currentTarget.value); if (error) setError(""); }}
-            inputmode=${CFG.numericKeypad === false ? "text" : "numeric"} autocomplete="off" autocapitalize="characters"
-            spellcheck=${false} enterkeyhint="search" maxlength="24" aria-invalid=${error ? "true" : "false"}
+          <${EmpNoInput} big id="emp" inputRef=${inputRef} value=${emp} placeholder="00000"
+            onInput=${(v) => { setEmp(v); if (error) setError(""); }}
+            enterkeyhint="search" aria-invalid=${error ? "true" : "false"}
             aria-describedby=${error ? "emp-error" : undefined} />
         </div>
         ${error && html`<div id="emp-error" class="lt-error" role="alert" style="margin-top:10px">${error}</div>`}
@@ -185,7 +201,7 @@ function LookupView({ onFound }) {
     <//>
     <${Card}>
       <div class="lt-facts">
-        <${Fact} tone="var(--sick)" icon=${CalendarIcon} title="Sick and departmental leave"
+        <${Fact} tone="var(--sick)" icon=${CalendarIcon} title="Sick, departmental and vacation leave"
           text="Days allowed, taken and left, for this year and the years before." />
         <${Fact} tone="var(--ok)" icon=${ClockIcon} title="When it was last updated"
           text="Your record shows the date and time the leave officer last changed it." />
@@ -226,7 +242,7 @@ function BalanceTile({ b, year, compact }) {
   const has = b.allowed != null;
   const big = has ? Math.abs(b.left) : b.taken;
   const unit = !has ? `${daysWord(b.taken)} taken` : b.over ? `${daysWord(-b.left)} over` : `${daysWord(b.left)} left`;
-  return html`<div class=${cx("lt-balance", b.kind === "departmental" && "is-dept", compact && "is-compact")}>
+  return html`<div class=${cx("lt-balance", kindCls(b.kind), compact && "is-compact")}>
     <span key=${year} class="lt-sheen" aria-hidden="true" />
     <div class="lt-balance-top">
       <span class="lt-balance-name">${kind.short}</span>
@@ -237,7 +253,7 @@ function BalanceTile({ b, year, compact }) {
     </div>
     <div class="lt-balance-unit">${unit}</div>
     <div class="lt-balance-foot">
-      ${has ? html`<b class="mono">${L.fmtNum(b.taken)}</b> of ${L.fmtNum(b.allowed)} used` : `No allowance set for ${year}`}
+      ${has ? html`<b class="mono">${L.fmtNum(b.taken)}</b> of ${L.fmtNum(b.allowed)} used` : `No allowance set`}
     </div>
   </div>`;
 }
@@ -245,7 +261,7 @@ function BalanceTile({ b, year, compact }) {
 function EntryRow({ e, withYear, onClick }) {
   const Tag = onClick ? "button" : "div";
   return html`<${Tag} type=${onClick ? "button" : undefined} class="lt-entry" onClick=${onClick}>
-    <span class=${cx("lt-entry-mark", e.kind === "departmental" && "is-dept")} aria-hidden="true" />
+    <span class=${cx("lt-entry-mark", kindCls(e.kind))} aria-hidden="true" />
     <span class="lt-entry-main">
       <span class="lt-entry-title" style="display:block">
         ${L.KINDS[e.kind].label}
@@ -264,7 +280,7 @@ function RecordView({ record, onBack, onUpdate }) {
   const [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(false);
   const sum = useMemo(() => L.summarise(record, year), [record, year]);
-  const kindsThisYear = new Set(sum.entries.map((e) => e.kind));
+  const kindsThisYear = KIND_LIST.filter((k) => sum.entries.some((e) => e.kind === k.key));
   const shown = filter === "all" ? sum.entries : sum.entries.filter((e) => e.kind === filter);
   useEffect(() => setFilter("all"), [year]);
   const refresh = async () => {
@@ -284,7 +300,8 @@ function RecordView({ record, onBack, onUpdate }) {
       setBusy(false);
     }
   };
-  const meta = [`Emp. No. ${record.emp_no}`, record.rank, record.station].filter(Boolean).join(" · ");
+  const joined = L.joinYear(record.emp_no);
+  const meta = [`Emp. No. ${record.emp_no}`, L.rankLabel(record.rank), record.station, joined && `Joined ${joined}`].filter(Boolean).join(" · ");
   return html`<main class="lt-page lt-view">
     <${DemoBanner} />
     <${Card}>
@@ -302,15 +319,16 @@ function RecordView({ record, onBack, onUpdate }) {
         right=${years.length > 1 && html`<${SegToggle} small label="Year" value=${year} onChange=${setYear}
           options=${years.slice(0, 4).map((y) => ({ v: y, l: String(y) }))} />`} />
       <div class="lt-balances">
-        <${BalanceTile} b=${sum.sick} year=${year} />
-        <${BalanceTile} b=${sum.departmental} year=${year} />
+        ${sum.kinds.map((b) => html`<${BalanceTile} key=${b.kind} b=${b} year=${year} />`)}
       </div>
     <//>
     <${Card}>
       <${SectionHead} title=${`Leave taken in ${year}`}
-        subtitle=${sum.entries.length ? `${sum.entries.length} ${sum.entries.length === 1 ? "entry" : "entries"}` : null}
-        right=${kindsThisYear.size > 1 && html`<${SegToggle} small label="Show" value=${filter} onChange=${setFilter}
-          options=${[{ v: "all", l: "All" }, { v: "sick", l: "Sick" }, { v: "departmental", l: "Dept." }]} />`} />
+        subtitle=${sum.entries.length ? `${sum.entries.length} ${sum.entries.length === 1 ? "entry" : "entries"}` : null} />
+      ${kindsThisYear.length > 1 && html`<div style="margin:-4px 0 6px">
+        <${SegToggle} small full label="Show" value=${filter} onChange=${setFilter}
+          options=${[{ v: "all", l: "All" }, ...kindsThisYear.map((k) => ({ v: k.key, l: k.tab }))]} />
+      </div>`}
       ${shown.length
         ? html`<div class="lt-list" key=${year + filter}>
             ${shown.map((e, i) => html`<${AnimatedRow} key=${e.id} index=${i}><${EntryRow} e=${e} /><//>`)}
@@ -337,7 +355,11 @@ function AdminView() {
   const [sheet, setSheet] = useState(null); // { emp, tab }
   const [entry, setEntry] = useState(null); // { emp, entry }
   const [adding, setAdding] = useState(false);
-  const [bulk, setBulk] = useState(false);
+  const [table, setTable] = useState(null); // each rank's allowance
+  const [tableErr, setTableErr] = useState("");
+  const [rankDlg, setRankDlg] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [leaving, setLeaving] = useState([]);
 
   useEffect(() => {
@@ -357,6 +379,11 @@ function AdminView() {
   }, [user?.email]);
   const reload = async () => {
     setLoadErr("");
+    setTableErr("");
+    api.getRankAllowances().then(setTable, (e) => {
+      setTable(null);
+      setTableErr(e.message);
+    });
     try {
       setMembers(await api.listMembers());
     } catch (e) {
@@ -385,15 +412,11 @@ function AdminView() {
   if (!admin) return html`<${NotAdmin} user=${user} error=${loadErr} />`;
 
   const active = (members || []).filter((m) => m.active);
-  const totals = active.reduce(
-    (t, m) => {
-      const s = L.summarise(m, year);
-      t.sick += s.sick.taken;
-      t.dept += s.departmental.taken;
-      return t;
-    },
-    { sick: 0, dept: 0 },
-  );
+  const totals = Object.fromEntries(L.KIND_KEYS.map((k) => [k, 0]));
+  for (const m of active) {
+    const s = L.summarise(m, year);
+    for (const k of L.KIND_KEYS) totals[k] += s[k].taken;
+  }
   const list = (members || []).filter((m) => L.matches(m, q));
   const sheetMember = sheet && (members || []).find((m) => m.emp_no === sheet.emp);
   const yearOpts = [L.currentYear() + 1, L.currentYear(), L.currentYear() - 1].map((y) => ({ v: y, l: String(y) }));
@@ -412,12 +435,20 @@ function AdminView() {
         </div>
         <div class="lt-stats">
           <div class="lt-stat"><div class="lt-stat-num"><${AnimatedNumber} value=${active.length} from=${0} format=${(n) => String(Math.round(n))} /></div><div class="lt-stat-label">Active members</div></div>
-          <div class="lt-stat" style="--tone:var(--sick)"><div class="lt-stat-num" style="color:var(--sick)"><${AnimatedNumber} value=${totals.sick} from=${0} format=${L.fmtNum} /></div><div class="lt-stat-label">Sick days taken</div></div>
-          <div class="lt-stat"><div class="lt-stat-num" style="color:var(--dept)"><${AnimatedNumber} value=${totals.dept} from=${0} format=${L.fmtNum} /></div><div class="lt-stat-label">Departmental days taken</div></div>
+          ${KIND_LIST.map((k) => html`<div key=${k.key} class=${cx("lt-stat", k.cls || "is-sick")}>
+            <div class="lt-stat-num"><${AnimatedNumber} value=${totals[k.key]} from=${0} format=${L.fmtNum} /></div>
+            <div class="lt-stat-label">${k.short} days taken</div></div>`)}
         </div>
         <div class="lt-toolbar">
           <button type="button" class="lt-btn is-accent" onClick=${() => setAdding(true)}><${PlusIcon} /> Add member</button>
-          <button type="button" class="lt-btn" onClick=${() => setBulk(true)} disabled=${!active.length}><${CalendarIcon} size=${17} /> Set allowances</button>
+          <button type="button" class="lt-btn" onClick=${() => setRankDlg(true)} disabled=${!table}><${CalendarIcon} size=${17} /> Rank allowances</button>
+        </div>
+        ${tableErr && html`<div class="lt-error" style="margin:-2px 0 10px">
+          Rank allowances couldn't load (${tableErr}). If the app was just updated, paste the latest firestore.rules into Firebase (README, step 4), then reload.
+        </div>`}
+        <div class="lt-toolbar is-quiet">
+          <button type="button" class="lt-btn" onClick=${() => setImporting(true)} disabled=${members == null}><${UploadIcon} /> Import members</button>
+          <button type="button" class="lt-btn" onClick=${() => setDownloading(true)} disabled=${!members?.length}><${DownloadIcon} /> Download</button>
         </div>
       <//>
       <${Card} class="is-flush">
@@ -444,15 +475,15 @@ function AdminView() {
       <//>
       <p class="lt-hint" style="text-align:center;padding:0 12px 18px">
         Members see their own record by typing their employment number. Every change you make updates the date they see.
-        Pills show days left for ${year}: S sick, D departmental.
+        Pills show days left for ${year}: S sick, D departmental, V vacation.
       </p>
     </main>
     ${sheetMember && html`<${MemberSheet} key=${"sheet"} member=${sheetMember} initialYear=${year} initialTab=${sheet.tab}
-        leaving=${leaving}
+        leaving=${leaving} table=${table || {}}
         onClose=${() => setSheet(null)}
         onAddLeave=${(y) => setEntry({ emp: sheetMember.emp_no, entry: null, year: y })}
         onEditLeave=${(e) => setEntry({ emp: sheetMember.emp_no, entry: e, year: L.yearOf(e.start_date) })}
-        onChanged=${(newEmp) => { refreshOne(sheet.emp, newEmp); if (newEmp && newEmp !== sheet.emp) setSheet({ ...sheet, emp: newEmp }); }}
+        onChanged=${(newEmp) => { const done = refreshOne(sheet.emp, newEmp); if (newEmp && newEmp !== sheet.emp) setSheet({ ...sheet, emp: newEmp }); return done; }}
         onDeleted=${() => { const emp = sheet.emp; setSheet(null); setMembers((l) => l.filter((m) => m.emp_no !== emp)); }} />`}
     ${entry && html`<${EntryDialog} ...${entry}
         name=${(members || []).find((m) => m.emp_no === entry.emp)?.full_name}
@@ -471,22 +502,28 @@ function AdminView() {
             setSheet({ emp, tab: "allowance" });
           }} />`}
       <//>`}
-    ${bulk && html`<${BulkAllowance} members=${active} defaultYear=${year} onClose=${() => setBulk(false)} onDone=${reload} />`}
+    ${rankDlg && html`<${RankAllowances} members=${members || []} table=${table || {}} onClose=${() => setRankDlg(false)}
+        onSaved=${(t, changedMembers) => { setTable(t); if (changedMembers) reload(); }} />`}
+    ${importing && html`<${ImportDialog} members=${members || []} table=${table} onClose=${() => setImporting(false)} onDone=${reload} />`}
+    ${downloading && html`<${DownloadDialog} members=${members || []} table=${table} onClose=${() => setDownloading(false)} />`}
   `;
 }
 
 function MemberRow({ m, year, onOpen }) {
   const s = L.summarise(m, year);
-  const pill = (b, cls, letter, word) => html`<span class=${cx("lt-pill", cls, b.over && "is-over")}
-      title=${b.left == null ? `${word}: no allowance set` : `${word}: ${L.fmtDays(b.left)} left`}>
-    <small>${letter}</small>${b.left == null ? "–" : L.fmtNum(b.left)}</span>`;
+  const pill = (b) => {
+    const k = L.KINDS[b.kind];
+    return html`<span key=${b.kind} class=${cx("lt-pill", k.cls, b.over && "is-over")}
+      title=${b.left == null ? `${k.short}: no allowance set` : `${k.short}: ${L.fmtDays(b.left)} left`}>
+      <small>${k.letter}</small>${b.left == null ? "–" : L.fmtNum(b.left)}</span>`;
+  };
   return html`<button type="button" class="lt-member" onClick=${onOpen} style=${m.active ? undefined : "opacity:0.55"}>
     <span class="lt-avatar" aria-hidden="true">${L.initials(m.full_name)}</span>
     <span class="lt-member-main">
       <span class="lt-member-name">${m.full_name}</span>
-      <span class="lt-member-sub">${[m.emp_no, m.rank, m.station, !m.active && "Inactive"].filter(Boolean).join(" · ")}</span>
+      <span class="lt-member-sub">${[m.emp_no, L.rankLabel(m.rank), m.station, !m.active && "Inactive"].filter(Boolean).join(" · ")}</span>
     </span>
-    <span class="lt-pills">${pill(s.sick, "", "S", "Sick")}${pill(s.departmental, "is-dept", "D", "Departmental")}</span>
+    <span class="lt-pills">${s.kinds.map(pill)}</span>
   </button>`;
 }
 
@@ -516,7 +553,7 @@ function SignIn() {
       </div>
       <div class="lt-unit">Leave officer</div>
       <h2>Sign in</h2>
-      <p>Sign in to add members and keep their sick and departmental leave up to date.</p>
+      <p>Sign in to add members and keep their sick, departmental and vacation leave up to date.</p>
       <form onSubmit=${submit} novalidate style="text-align:left">
         <${Field} label="Email">
           <input class="lt-input" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.currentTarget.value)} />
@@ -545,15 +582,20 @@ function NotAdmin({ user, error }) {
 }
 
 /* ------------------------------------------------- one member's sheet */
-function MemberSheet({ member, initialYear, initialTab, leaving, onClose, onAddLeave, onEditLeave, onChanged, onDeleted }) {
+function MemberSheet({ member, table, initialYear, initialTab, leaving, onClose, onAddLeave, onEditLeave, onChanged, onDeleted }) {
   const [tab, setTab] = useState(initialTab || "leave");
   const [year, setYear] = useState(initialYear);
+  // Set when the officer saves a new rank (a promotion): the Allowance tab
+  // then offers the new rank's allowance.
+  const [promoted, setPromoted] = useState(false);
   const years = useMemo(() => {
     const ys = new Set([...L.yearsFor(member), L.currentYear() + 1]);
     return [...ys].sort((a, b) => b - a).slice(0, 4);
   }, [member]);
   const sum = L.summarise(member, year);
-  const meta = [member.emp_no, member.rank, member.station, !member.active && "Inactive"].filter(Boolean).join(" · ");
+  const rankAllowance = table[L.findRank(member.rank)?.id] || null;
+  const joined = L.joinYear(member.emp_no);
+  const meta = [member.emp_no, L.rankLabel(member.rank), member.station, joined && `Joined ${joined}`, !member.active && "Inactive"].filter(Boolean).join(" · ");
   return html`<${Modal} sheet label=${member.full_name} maxWidth=${560} onClose=${onClose}>
     ${(close) => html`
       <${ModalHead} onClose=${close}>
@@ -576,8 +618,7 @@ function MemberSheet({ member, initialYear, initialTab, leaving, onClose, onAddL
       </div>`}
       ${tab === "leave" && html`<div key=${"l" + year} class="lt-swap">
         <div class="lt-balances">
-          <${BalanceTile} compact b=${sum.sick} year=${year} />
-          <${BalanceTile} compact b=${sum.departmental} year=${year} />
+          ${sum.kinds.map((b) => html`<${BalanceTile} key=${b.kind} compact b=${b} year=${year} />`)}
         </div>
         <button type="button" class="lt-btn is-accent is-block" style="margin:14px 0 4px" onClick=${() => onAddLeave(year)}>
           <${PlusIcon} /> Add leave
@@ -588,10 +629,18 @@ function MemberSheet({ member, initialYear, initialTab, leaving, onClose, onAddL
           : html`<div class="lt-empty">No leave recorded in ${year}.</div>`}
       </div>`}
       ${tab === "allowance" && html`<div key=${"a" + year} class="lt-swap">
-        <${AllowanceForm} member=${member} year=${year} onSaved=${() => onChanged()} />
+        <${AllowanceForm} member=${member} rankAllowance=${rankAllowance} year=${year} promoted=${promoted}
+          onSaved=${() => { setPromoted(false); onChanged(); }} />
       </div>`}
       ${tab === "details" && html`<div class="lt-swap">
-        <${MemberForm} member=${member} onSaved=${(emp) => onChanged(emp)} onDeleted=${() => { close(); onDeleted(); }} />
+        <${MemberForm} member=${member} onDeleted=${() => { close(); onDeleted(); }}
+          onSaved=${async (emp, newRank) => {
+            await onChanged(emp);
+            if (!newRank) return;
+            setYear(L.currentYear());
+            setPromoted(true);
+            setTab("allowance");
+          }} />
       </div>`}
     `}
   <//>`;
@@ -603,23 +652,51 @@ function numOrNull(s) {
   const n = Number(t);
   return Number.isFinite(n) ? n : NaN;
 }
+/* Typed allowance boxes ({ sick: "10", … }) → days per kind, null where a
+   box is empty, or an error message. */
+function readAllowances(typed) {
+  const vals = {};
+  for (const k of KIND_LIST) {
+    const v = numOrNull(typed[k.key] ?? "");
+    if (v != null && (!(v >= 0) || v > 366)) return { error: `${k.short}: enter days from 0 to 366.` };
+    if (v != null && L.roundHalf(v) !== v) return { error: `${k.short}: use whole or half days.` };
+    vals[k.key] = v;
+  }
+  return { vals };
+}
+const typedFrom = (ent) => Object.fromEntries(KIND_LIST.map((k) => [k.key, ent?.[k.col] == null ? "" : String(ent[k.col])]));
+/* "S 10 · D 20 · V 15", with – for a kind not set. */
+const allowanceText = (ent) => KIND_LIST.map((k) => `${k.letter} ${ent?.[k.col] == null ? "–" : L.fmtNum(ent[k.col])}`).join(" · ");
 
-function AllowanceForm({ member, year, onSaved }) {
+function AllowanceBoxes({ typed, setTyped }) {
+  return html`<div class="lt-row3">
+    ${KIND_LIST.map((k) => html`<${Field} key=${k.key} label=${k.short}>
+      <input class="lt-input mono" type="number" inputmode="decimal" min="0" step="0.5" value=${typed[k.key]} placeholder="–"
+        aria-label=${`${k.label} (days)`}
+        onInput=${(e) => { const v = e.currentTarget.value; setTyped((t) => ({ ...t, [k.key]: v })); }} />
+    <//>`)}
+  </div>`;
+}
+
+function AllowanceForm({ member, rankAllowance, year, promoted, onSaved }) {
   const ent = member.entitlements.find((e) => e.year === year);
   const prev = member.entitlements.find((e) => e.year === year - 1);
-  const [sick, setSick] = useState(ent ? String(ent.sick_days) : "");
-  const [dept, setDept] = useState(ent ? String(ent.dept_days) : "");
+  // Their rank's allowance (Rank allowances), offered whenever theirs differs.
+  const rank = L.rankLabel(member.rank);
+  const usual = L.hasAllowance(rankAllowance) ? rankAllowance : null;
+  const same = usual && ent && L.sameAllowance(usual, ent);
+  const [typed, setTyped] = useState(() => typedFrom(ent));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const save = async (e) => {
     e.preventDefault();
-    const s = numOrNull(sick) ?? 0, d = numOrNull(dept) ?? 0;
-    if (!(s >= 0) || !(d >= 0) || s > 366 || d > 366) return setError("Enter days from 0 to 366.");
-    if (L.roundHalf(s) !== s || L.roundHalf(d) !== d) return setError("Use whole or half days.");
+    const { vals, error: bad } = readAllowances(typed);
+    if (bad) return setError(bad);
+    if (KIND_LIST.every((k) => vals[k.key] == null)) return setError("Enter at least one allowance.");
     setBusy(true);
     setError("");
     try {
-      await api.saveAllowance(member.emp_no, year, s, d);
+      await api.saveAllowance(member.emp_no, year, Object.fromEntries(KIND_LIST.map((k) => [k.col, vals[k.key]])));
       showToast(`Allowance for ${year} saved`);
       onSaved();
     } catch (err) {
@@ -628,22 +705,25 @@ function AllowanceForm({ member, year, onSaved }) {
       setBusy(false);
     }
   };
+  const chip = usual && !same && html`<button type="button" class="lt-chip-btn" onClick=${() => setTyped(typedFrom(usual))}>
+    Use the ${rank} allowance: <b class="mono">${allowanceText(usual)}</b>
+  </button>`;
   return html`<form onSubmit=${save} novalidate>
-    <div class="lt-row2">
-      <${Field} label="Sick leave (days)">
-        <input class="lt-input mono" type="number" inputmode="decimal" min="0" step="0.5" value=${sick} placeholder="0"
-          onInput=${(e) => setSick(e.currentTarget.value)} />
-      <//>
-      <${Field} label="Departmental (days)">
-        <input class="lt-input mono" type="number" inputmode="decimal" min="0" step="0.5" value=${dept} placeholder="0"
-          onInput=${(e) => setDept(e.currentTarget.value)} />
-      <//>
-    </div>
+    ${promoted && html`<p class="lt-promo" role="status">
+      <b>New rank: ${rank.endsWith(".") ? rank : `${rank}.`}</b>${" "}
+      ${!usual
+        ? `No ${rank} allowance is set yet. Add it under Rank allowances, or type theirs below.`
+        : same
+          ? `Their ${year} allowance already matches the ${rank} allowance.`
+          : html`They have <b class="mono">${ent ? allowanceText(ent) : "none set"}</b> for ${year}. Use the ${rank} allowance below, add any days they carried forward, then save.`}
+    </p>`}
+    ${promoted && chip}
+    <${AllowanceBoxes} typed=${typed} setTyped=${setTyped} />
     <div class="lt-hint" style="margin:-4px 0 12px">
-      Days allowed in ${year}. Include any departmental days carried forward.
-      ${!ent && prev && html` <button type="button" class="lt-link" onClick=${() => { setSick(String(prev.sick_days)); setDept(String(prev.dept_days)); }}>
-        Copy ${year - 1} (${L.fmtNum(prev.sick_days)} and ${L.fmtNum(prev.dept_days)})</button>`}
+      Days allowed in ${year}, including any carried forward. An empty box shows as “No allowance set”.
+      ${!ent && prev && html` <button type="button" class="lt-link" onClick=${() => setTyped(typedFrom(prev))}>Copy ${year - 1}</button>`}
     </div>
+    ${!promoted && chip}
     ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
     <button type="submit" class="lt-btn is-primary is-block" disabled=${busy}>${busy ? html`<${Spinner} /> Saving…` : `Save ${year} allowance`}</button>
   </form>`;
@@ -651,7 +731,8 @@ function AllowanceForm({ member, year, onSaved }) {
 
 function MemberForm({ member, onSaved, onDeleted, onCancel }) {
   const [f, setF] = useState(() => ({
-    emp_no: member?.emp_no || "", full_name: member?.full_name || "", rank: member?.rank || "", station: member?.station || "",
+    // Only the digits; JFB is shown in front of the box.
+    emp_no: L.empDigits(member?.emp_no || ""), full_name: member?.full_name || "", rank: L.rankLabel(member?.rank), station: member?.station || "",
     active: member ? member.active : true,
   }));
   const [busy, setBusy] = useState(false);
@@ -659,7 +740,7 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.currentTarget.type === "checkbox" ? e.currentTarget.checked : e.currentTarget.value });
   const save = async (e) => {
     e.preventDefault();
-    if (!L.isValidEmpNo(f.emp_no)) return setError("Enter an employment number (letters, numbers and dashes only).");
+    if (!L.isValidEmpNo(f.emp_no)) return setError("Enter the 5 digits after JFB: the year they joined (2 digits), then their number (e.g. 14027).");
     if (!f.full_name.trim()) return setError("Enter their name.");
     setBusy(true);
     setError("");
@@ -667,7 +748,7 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
       const emp = await api.saveMember(member?.emp_no || null, f);
       showToast(member ? "Details saved" : `${f.full_name.trim()} added`);
       setBusy(false);
-      onSaved(emp);
+      onSaved(emp, promoting);
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -690,16 +771,31 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
     }
   };
   const changingNo = member && L.normaliseEmpNo(f.emp_no) !== member.emp_no;
+  // Ranks only change by promotion, and only the officer can change them.
+  const promoting = !!(member && f.rank && f.rank !== L.rankLabel(member.rank));
+  // A rank from before the list (or not on it) stays choosable.
+  const offList = member?.rank && !L.findRank(member.rank) ? L.rankLabel(member.rank) : "";
+  const joined = L.joinYear(f.emp_no);
+  const noHint = changingNo
+    ? `Their leave moves to ${L.normaliseEmpNo(f.emp_no) || "the new number"}. They'll need it to check their record.`
+    : joined
+      ? `Joined ${joined}.`
+      : "The two digits after JFB are the year they joined.";
   return html`<form onSubmit=${save} novalidate>
-    <${Field} label="Employment number" hint=${changingNo ? "Their leave moves to the new number. They'll need it to check their record." : null}>
-      <input class="lt-input mono" value=${f.emp_no} onInput=${set("emp_no")} autocomplete="off" autocapitalize="characters" spellcheck=${false}
-        inputmode=${CFG.numericKeypad === false ? "text" : "numeric"} maxlength="20" />
+    <${Field} label="Employment number" hint=${noHint}>
+      <${EmpNoInput} value=${f.emp_no} placeholder="14027" onInput=${(v) => setF((p) => ({ ...p, emp_no: v }))} />
     <//>
     <${Field} label="Full name">
       <input class="lt-input" value=${f.full_name} onInput=${set("full_name")} autocomplete="off" autocapitalize="words" maxlength="120" />
     <//>
     <div class="lt-row2">
-      <${Field} label="Rank"><input class="lt-input" value=${f.rank} onInput=${set("rank")} placeholder="e.g. Firefighter" maxlength="60" /><//>
+      <${Field} label="Rank" hint=${promoting ? `New rank: saving takes you to their ${L.currentYear()} allowance.` : null}>
+        <select class="lt-input" value=${f.rank} onChange=${set("rank")} aria-label="Rank">
+          <option value="">No rank</option>
+          ${L.RANKS.map((r) => html`<option key=${r.id} value=${r.abbr}>${r.abbr} (${r.name})</option>`)}
+          ${offList && html`<option value=${offList}>${offList} (not on the list)</option>`}
+        </select>
+      <//>
       <${Field} label="Station"><input class="lt-input" value=${f.station} onInput=${set("station")} placeholder="e.g. Port Antonio" maxlength="60" /><//>
     </div>
     ${member && html`<${Switch} label="Active (can look up their record)" checked=${f.active} onChange=${(v) => setF({ ...f, active: v })} />`}
@@ -759,7 +855,7 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
         const ok = await askConfirm({ title: "Delete this leave?", body: `${L.KINDS[entry.kind].label}, ${L.fmtRange(entry.start_date, entry.end_date, true)}.`, confirmLabel: "Delete", danger: true });
         if (!ok) return;
         try {
-          await api.deleteEntry(entry.id);
+          await api.deleteEntry(emp, entry.id);
           showToast("Leave deleted");
           onDeleted(entry.id);
           close();
@@ -772,7 +868,7 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
         <form onSubmit=${save} novalidate>
           <div style="margin-bottom:14px">
             <${SegToggle} full label="Kind of leave" value=${f.kind} onChange=${(v) => setF({ ...f, kind: v })}
-              options=${[{ v: "sick", l: "Sick" }, { v: "departmental", l: "Departmental" }]} />
+              options=${KIND_LIST.map((k) => ({ v: k.key, l: k.short }))} />
           </div>
           <div class="lt-row2">
             <${Field} label="First day"><input class="lt-input" type="date" value=${f.start_date} onInput=${setDate("start_date")} /><//>
@@ -802,62 +898,230 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
 }
 
 /* ---------------------------------------- one allowance for everyone */
-function BulkAllowance({ members, defaultYear, onClose, onDone }) {
-  const [year, setYear] = useState(defaultYear);
-  const [sick, setSick] = useState("");
-  const [dept, setDept] = useState("");
-  const [overwrite, setOverwrite] = useState(false);
+/* Each rank's allowance, kept by the officer. Saving a change moves members
+   who were on the rank's old figures to the new ones (this year on); anyone
+   with their own figures is left alone. Below it, give everyone their rank's
+   allowance for a year, filling in only what they don't have yet. */
+function RankAllowances({ members, table, onClose, onSaved }) {
+  const cy = L.currentYear();
+  const active = useMemo(() => members.filter((m) => m.active), [members]);
+  const [typed, setTyped] = useState(() => Object.fromEntries(L.RANKS.map((r) => [r.id, typedFrom(table[r.id])])));
+  const [year, setYear] = useState(cy);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const plural = (n) => `${n} ${n === 1 ? "member" : "members"}`;
+  const people = (rows) => new Set(rows.map((r) => r.emp_no)).size;
+
+  const next = {};
+  let bad = "";
+  for (const r of L.RANKS) {
+    const { vals, error: e } = readAllowances(typed[r.id]);
+    if (e) {
+      bad ||= `${r.abbr} ${e[0].toLowerCase()}${e.slice(1)}`;
+      continue;
+    }
+    const a = Object.fromEntries(KIND_LIST.map((k) => [k.col, vals[k.key]]));
+    if (L.hasAllowance(a)) next[r.id] = a;
+  }
+  const dirty = !bad && L.RANKS.some((r) => !L.sameAllowance(table[r.id], next[r.id]));
+  const follow = { rows: [], kept: [] };
+  if (dirty)
+    for (const r of L.RANKS) {
+      const f = L.followRows(active, r.id, table[r.id], next[r.id], cy);
+      follow.rows.push(...f.rows);
+      follow.kept.push(...f.kept);
+    }
+  const fill = L.fillRows(active, table, year);
+  const count = (r) => active.filter((m) => L.findRank(m.rank)?.id === r.id).length;
+  const setBox = (id, key) => (e) => {
+    const v = e.currentTarget.value;
+    setError("");
+    setTyped((t) => ({ ...t, [id]: { ...t[id], [key]: v } }));
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (bad) return setError(bad);
+    if (!dirty) return;
+    setBusy("save");
+    setError("");
+    try {
+      await api.saveRankAllowances(next, follow.rows);
+      const n = people(follow.rows);
+      showToast(n ? `Saved. ${plural(n)} moved to the new figures` : "Rank allowances saved");
+      onSaved(next, n > 0);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const fillIn = async () => {
+    setBusy("fill");
+    setError("");
+    try {
+      await api.bulkAllowance(fill.rows);
+      showToast(`${year} allowance given to ${plural(fill.rows.length)}`);
+      onSaved(table, true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const moved = people(follow.rows);
+  return html`<${Modal} label="Rank allowances" maxWidth=${480} onClose=${onClose}>
+    ${(close) => html`
+      <${ModalHead} title="Rank allowances" sub="Days a year for each rank. New members and promotions are offered these." onClose=${close} />
+      <form onSubmit=${save} novalidate>
+        <div class="lt-ranktable">
+          <span />
+          ${KIND_LIST.map((k) => html`<span key=${k.key} class="lt-ranktable-head">${k.tab}</span>`)}
+          ${L.RANKS.map((r) => html`
+            <span key=${r.id} class="lt-ranktable-rank" title=${r.name}>${r.abbr}<small>${plural(count(r))}</small></span>
+            ${KIND_LIST.map((k) => html`<input key=${r.id + k.key} class="lt-input mono" type="number" inputmode="decimal" min="0" step="0.5"
+              placeholder="–" value=${typed[r.id][k.key]} onInput=${setBox(r.id, k.key)} aria-label=${`${r.name}, ${k.label} (days)`} />`)}`)}
+        </div>
+        <div class="lt-hint" style="margin:8px 0 12px" role="status">
+          ${!dirty
+            ? "A box left empty means no allowance of that kind for the rank."
+            : moved || follow.kept.length
+              ? `Saving moves ${plural(moved)} on the old figures to the new ones, from ${cy} on.${follow.kept.length ? ` ${plural(follow.kept.length)} with their own figures ${follow.kept.length === 1 ? "keeps" : "keep"} them.` : ""} Past years don't change.`
+              : "Nobody is on the old figures, so no member's allowance changes. Use the button below to give them out."}
+        </div>
+        ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
+        <button type="submit" class="lt-btn is-primary is-block" disabled=${!!busy || (!dirty && !bad)}>
+          ${busy === "save" ? html`<${Spinner} /> Saving…` : "Save rank allowances"}
+        </button>
+      </form>
+      <hr class="lt-divider" />
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+        <span class="label">Give them out for</span>
+        <${SegToggle} small label="Year" value=${year} onChange=${setYear} options=${[cy, cy + 1].map((y) => ({ v: y, l: String(y) }))} />
+      </div>
+      <p class="lt-hint" style="margin:0 0 12px">
+        ${fill.rows.length
+          ? `${plural(fill.rows.length)} ${fill.rows.length === 1 ? "doesn't" : "don't"} have all of their ${year} allowance yet. Only what's missing is filled in, so days already entered are kept.`
+          : `Every active member with a rank allowance has their ${year} allowance.`}
+        ${fill.noRank.length > 0 && ` ${plural(fill.noRank.length)} with no rank on the list: set theirs one by one.`}
+        ${fill.noAllowance.length > 0 && ` ${plural(fill.noAllowance.length)} in ranks with no allowance set.`}
+      </p>
+      <button type="button" class="lt-btn is-block" onClick=${fillIn} disabled=${!!busy || dirty || !fill.rows.length}>
+        ${busy === "fill" ? html`<${Spinner} /> Saving…` : dirty ? "Save the table first" : `Give ${plural(fill.rows.length)} their ${year} allowance`}
+      </button>
+    `}
+  <//>`;
+}
+
+/* ------------------------------------------- import members / restore */
+function ImportDialog({ members, table, onClose, onDone }) {
+  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const without = members.filter((m) => !m.entitlements.some((e) => e.year === year));
-  const targets = overwrite ? members : without;
-  const yearOpts = [L.currentYear() + 1, L.currentYear()].map((y) => ({ v: y, l: String(y) }));
-  return html`<${Modal} label="Set allowances" maxWidth=${440} onClose=${onClose}>
+  const existing = useMemo(() => members.map((m) => m.emp_no), [members]);
+  const isBackup = text.trim().startsWith("{");
+  const res = useMemo(
+    () => (!text.trim() ? null : isBackup ? L.membersFromBackup(text, existing) : L.membersFromCsv(text, existing)),
+    [text, existing],
+  );
+  const pick = async (e) => {
+    const file = e.currentTarget.files?.[0];
+    if (!file) return;
+    if (file.size > 5_000_000) return setError("That file is too big to be a member list.");
+    setError("");
+    setText(await file.text());
+  };
+  const plural = (n) => `${n} ${n === 1 ? "member" : "members"}`;
+  // Only into an empty table, so a backup never overwrites newer figures.
+  const restoreTable = !!(res?.rankAllowances && Object.keys(res.rankAllowances).length && table && !Object.keys(table).length);
+  const canAdd = !!(res?.add.length || restoreTable);
+  return html`<${Modal} label="Import members" maxWidth=${480} onClose=${onClose}>
     ${(close) => {
       const save = async (e) => {
         e.preventDefault();
-        const s = numOrNull(sick), d = numOrNull(dept);
-        if (s == null || d == null) return setError("Enter both allowances (0 is fine).");
-        if (!(s >= 0) || !(d >= 0) || s > 366 || d > 366) return setError("Enter days from 0 to 366.");
-        if (L.roundHalf(s) !== s || L.roundHalf(d) !== d) return setError("Use whole or half days.");
-        if (!targets.length) return setError(`Every active member already has a ${year} allowance.`);
-        if (overwrite && !(await askConfirm({ title: `Replace ${year} allowances?`, body: `All ${members.length} active members get ${L.fmtNum(s)} sick and ${L.fmtNum(d)} departmental days for ${year}, replacing what's there.`, confirmLabel: "Replace", danger: true }))) return;
+        if (!canAdd) return setError("There's nobody new to add.");
         setBusy(true);
         setError("");
         try {
-          await api.bulkAllowance(targets.map((m) => m.emp_no), year, s, d, overwrite);
-          showToast(`${year} allowance set for ${targets.length} ${targets.length === 1 ? "member" : "members"}`);
+          const n = res.add.length ? await api.importMembers(res.add) : 0;
+          if (restoreTable) await api.saveRankAllowances(res.rankAllowances);
+          showToast(restoreTable ? `${plural(n)} added, and the rank allowances` : `${plural(n)} added`);
           onDone();
           close();
         } catch (err) {
           setError(err.message);
           setBusy(false);
+          onDone();
         }
       };
       return html`
-        <${ModalHead} title="Set allowances" sub="The same days for every active member, for one year." onClose=${close} />
+        <${ModalHead} title="Import members" sub="Add a whole station or division at once, or restore a backup." onClose=${close} />
         <form onSubmit=${save} novalidate>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-            <span class="label">Year</span>
-            <${SegToggle} small label="Year" value=${year} onChange=${setYear} options=${yearOpts} />
-          </div>
-          <div class="lt-row2">
-            <${Field} label="Sick leave (days)"><input class="lt-input mono" type="number" inputmode="decimal" min="0" step="0.5" value=${sick} onInput=${(e) => setSick(e.currentTarget.value)} /><//>
-            <${Field} label="Departmental (days)"><input class="lt-input mono" type="number" inputmode="decimal" min="0" step="0.5" value=${dept} onInput=${(e) => setDept(e.currentTarget.value)} /><//>
-          </div>
-          <${Switch} label="Replace allowances already set" checked=${overwrite} onChange=${setOverwrite} />
-          <div class="lt-hint" style="margin:-4px 0 12px">
-            ${overwrite
-              ? `All ${members.length} active members get these days for ${year}.`
-              : `${without.length} of ${members.length} active members have no ${year} allowance yet; only they get these days. Anyone with carried-forward days can be changed one by one after.`}
-          </div>
+          <p class="lt-hint" style="margin:0 0 10px">
+            Copy the rows from a spreadsheet and paste them below, or choose a CSV file. Columns: employment number,
+            full name, rank, station (a heading row is fine). Ranks can be short (F/Fr.) or in full (Firefighter). Members already here are skipped.
+          </p>
+          <label class="lt-btn is-block" style="margin-bottom:10px">
+            <${UploadIcon} /> Choose a file
+            <input type="file" accept=".csv,.txt,.json,text/csv,text/plain,application/json" class="sr-only" onChange=${pick} />
+          </label>
+          <${Field} label="Or paste here">
+            <textarea class="lt-input mono" style="min-height:120px;font-size:13px" value=${text} spellcheck=${false}
+              placeholder=${"JFB14027, Kerry-Ann Brown, F/Fr., Port Antonio"}
+              onInput=${(e) => { setText(e.currentTarget.value); setError(""); }} />
+          <//>
+          ${res && html`<div class="lt-import-sum" role="status">
+            <div><b class="mono">${res.add.length}</b> to add${isBackup ? " (with their allowances and leave)" : ""}${restoreTable ? ", and the rank allowances" : ""}
+              ${res.skipped > 0 && html` · <b class="mono">${res.skipped}</b> already here`}
+              ${res.problems.length > 0 && html` · <b class="mono" style="color:var(--warn)">${res.problems.length}</b> ${res.problems.length === 1 ? "problem" : "problems"}`}</div>
+            ${res.problems.length > 0 && html`<ul>${res.problems.slice(0, 6).map((p) => html`<li>${p}</li>`)}
+              ${res.problems.length > 6 && html`<li>…and ${res.problems.length - 6} more.</li>`}</ul>`}
+          </div>`}
           ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
           <div style="display:flex;gap:8px">
             <button type="button" class="lt-btn" style="flex:1" onClick=${close}>Cancel</button>
-            <button type="submit" class="lt-btn is-primary" style="flex:1.4" disabled=${busy}>${busy ? html`<${Spinner} /> Saving…` : `Set for ${targets.length}`}</button>
+            <button type="submit" class="lt-btn is-primary" style="flex:1.4" disabled=${busy || !canAdd}>
+              ${busy ? html`<${Spinner} /> Adding…` : res?.add.length ? `Add ${plural(res.add.length)}` : restoreTable ? "Restore rank allowances" : "Add"}
+            </button>
           </div>
         </form>`;
     }}
+  <//>`;
+}
+
+/* ------------------------------------------------- download / back up */
+function saveFile(name, type, text) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function DownloadDialog({ members, table, onClose }) {
+  const stamp = L.todayISO();
+  const backup = () => {
+    saveFile(`leave-tracker-backup-${stamp}.json`, "application/json",
+      JSON.stringify({ app: "Leave Tracker", version: VERSION, exported_at: new Date().toISOString(), rank_allowances: table || undefined, members }, null, 1));
+    showToast("Backup downloaded");
+  };
+  const leave = () => {
+    saveFile(`leave-${stamp}.csv`, "text/csv", L.leaveCsv(members));
+    showToast("Leave downloaded");
+  };
+  return html`<${Modal} label="Download" maxWidth=${440} onClose=${onClose}>
+    ${(close) => html`
+      <${ModalHead} title="Download" sub=${`All ${members.length} members, as they are now.`} onClose=${close} />
+      <button type="button" class="lt-btn is-primary is-block" onClick=${backup}><${DownloadIcon} /> Backup of everything</button>
+      <p class="lt-hint" style="margin:6px 2px 16px">
+        Members, allowances, leave and the rank allowances in one file. Keep it somewhere safe (Files, iCloud Drive).
+        To restore, choose it under <b>Import members</b>; anyone missing is put back.
+      </p>
+      <button type="button" class="lt-btn is-block" onClick=${leave}><${DownloadIcon} /> All leave as a spreadsheet</button>
+      <p class="lt-hint" style="margin:6px 2px 4px">One row per spell of leave (CSV), for Numbers, Excel or Google Sheets.</p>
+      <p class="lt-hint" style="margin:10px 2px 0;color:var(--warn)">Both files include sick leave. Treat them like the paper records.</p>
+    `}
   <//>`;
 }
 

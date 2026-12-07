@@ -1,7 +1,7 @@
 {
   "name": "Leave Tracker · Portland Division",
   "short_name": "Leave Tracker",
-  "description": "Check your sick and departmental leave with your employment number. Portland Division, Jamaica Fire Brigade.",
+  "description": "Check your sick, departmental and vacation leave with your employment number. Portland Division, Jamaica Fire Brigade.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

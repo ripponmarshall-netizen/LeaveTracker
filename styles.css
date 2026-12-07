@@ -33,6 +33,7 @@
   /* Leave types. */
   --sick: #ff453a;
   --dept: #0a84ff;
+  --vac: #bf5af2;
   /* Gray fills (segmented controls, plain buttons) and the switch. */
   --fill: rgba(118, 118, 128, 0.24);
   --seg-pill: #636366;
@@ -244,6 +245,7 @@
   --chip-ink: #ffffff;
   --sick: #d70015;
   --dept: #0071e3;
+  --vac: #8944ab;
   --fill: rgba(118, 118, 128, 0.12);
   --seg-pill: #ffffff;
   --switch-on: #34c759;
@@ -519,6 +521,114 @@ a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* A suggestion to fill a form in one tap ("Use the usual … allowance"). */
+.lt-chip-btn {
+  display: block;
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px dashed color-mix(in oklab, var(--accent) 45%, transparent);
+  background: color-mix(in oklab, var(--accent) 8%, transparent);
+  color: var(--ink-dim);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.lt-chip-btn b {
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* After a promotion: what they have now, above the allowance boxes. */
+.lt-promo {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in oklab, var(--accent) 7%, var(--bg-1));
+  color: var(--ink-dim);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.lt-promo b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lt-promo b.mono {
+  white-space: nowrap;
+}
+/* Rank allowances: a rank per row, a box per kind of leave. */
+.lt-ranktable {
+  display: grid;
+  grid-template-columns: minmax(72px, 0.9fr) repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  align-items: center;
+}
+.lt-ranktable-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-faint);
+  text-align: center;
+}
+.lt-ranktable-rank {
+  display: grid;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.lt-ranktable-rank small {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+.lt-ranktable .lt-input {
+  text-align: center;
+  padding-left: 4px;
+  padding-right: 4px;
+  min-width: 0;
+}
+.lt-divider {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 18px 0 14px;
+}
+/* Drop-down menus look like the other fields, with a chevron. */
+select.lt-input {
+  padding-right: 38px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238e8e93' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  cursor: pointer;
+}
+.lt-toolbar.is-quiet {
+  margin-top: 8px;
+}
+.lt-toolbar.is-quiet .lt-btn {
+  font-size: 13px;
+  min-height: 0;
+  padding-block: 8px;
+}
+/* Import: what will happen, before it does. */
+.lt-import-sum {
+  margin: -2px 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-2);
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+.lt-import-sum b {
+  color: var(--ink);
+}
+.lt-import-sum ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
 /* A spinner for buttons while a request is out. */
 .lt-spin {
   width: 16px;
@@ -578,6 +688,11 @@ textarea.lt-input {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
 }
+.lt-row3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
 .lt-hint {
   font-size: 12.5px;
   color: var(--ink-faint);
@@ -605,6 +720,60 @@ textarea.lt-input {
   letter-spacing: 0;
   font-size: 17px;
 }
+/* Employment numbers: JFB is printed in front of the box and only the
+   digits are typed. The frame is on the wrapper so the two read as one. */
+.lt-empwrap {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-2);
+  cursor: text;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.lt-empwrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent);
+}
+.lt-empprefix {
+  display: flex;
+  align-items: center;
+  padding-left: 14px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.lt-empwrap .lt-input,
+.lt-empwrap .lt-input:focus {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.lt-empwrap .lt-input {
+  padding-left: 1px;
+}
+/* The big one on the lookup card: "JFB 14027" centred as one number. */
+.lt-empwrap.is-big {
+  justify-content: center;
+  border-radius: 16px;
+  min-height: 60px;
+}
+.lt-empwrap.is-big .lt-empprefix {
+  padding-left: 0;
+  font-size: 26px;
+  letter-spacing: 0.06em;
+}
+.lt-empwrap.is-big .lt-empno {
+  flex: 0 0 auto;
+  width: calc(6.6ch + 0.5em);
+  text-align: left;
+  border-radius: 0;
+}
+
 /* A wrong number: the box shakes its head. */
 .lt-shake {
   animation: ltShake 0.5s var(--ease-snappy);
@@ -746,11 +915,13 @@ textarea.lt-input {
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--warn) 18%, transparent);
 }
 
-/* Balance tiles: what's left, big, with a ring for how much is used. */
+/* Balance tiles: what's left, big, with a ring for how much is used.
+   On phones each kind is a row (ring · name and use · days left); from
+   520px wide they sit three across as tiles. */
 .lt-balances {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
 }
 .lt-balance {
   --tone: var(--sick);
@@ -767,6 +938,9 @@ textarea.lt-input {
 }
 .lt-balance.is-dept {
   --tone: var(--dept);
+}
+.lt-balance.is-vac {
+  --tone: var(--vac);
 }
 .lt-balance-top {
   display: flex;
@@ -857,6 +1031,9 @@ textarea.lt-input {
 .lt-entry-mark.is-dept {
   --tone: var(--dept);
 }
+.lt-entry-mark.is-vac {
+  --tone: var(--vac);
+}
 .lt-entry-main {
   flex: 1;
   min-width: 0;
@@ -927,8 +1104,17 @@ button.lt-entry {
 /* ----- admin ----- */
 .lt-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.lt-stat.is-sick .lt-stat-num {
+  color: var(--sick);
+}
+.lt-stat.is-dept .lt-stat-num {
+  color: var(--dept);
+}
+.lt-stat.is-vac .lt-stat-num {
+  color: var(--vac);
 }
 .lt-stat {
   padding: 12px 10px;
@@ -1008,7 +1194,7 @@ button.lt-entry {
 }
 .lt-pill {
   --tone: var(--sick);
-  min-width: 42px;
+  min-width: 36px;
   padding: 4px 7px;
   border-radius: 8px;
   text-align: center;
@@ -1019,6 +1205,9 @@ button.lt-entry {
 }
 .lt-pill.is-dept {
   --tone: var(--dept);
+}
+.lt-pill.is-vac {
+  --tone: var(--vac);
 }
 .lt-pill.is-over {
   --tone: var(--warn);
@@ -1681,6 +1870,63 @@ a.lt-icon-btn:active {
 }
 .lt-balance.is-compact .lt-balance-foot {
   margin-top: 8px;
+}
+@media (max-width: 519.98px) {
+  .lt-balance,
+  .lt-balance.is-compact {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "ring name big"
+      "ring foot unit";
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 1px;
+    padding: 12px 14px;
+  }
+  .lt-balance-top {
+    display: contents;
+  }
+  .lt-balance .lt-ring {
+    grid-area: ring;
+  }
+  .lt-balance-name {
+    grid-area: name;
+    align-self: end;
+    font-size: 14px;
+  }
+  .lt-balance-foot,
+  .lt-balance.is-compact .lt-balance-foot {
+    grid-area: foot;
+    align-self: start;
+    margin-top: 0;
+  }
+  .lt-balance-big,
+  .lt-balance.is-compact .lt-balance-big {
+    grid-area: big;
+    align-self: end;
+    justify-self: end;
+    margin-top: 0;
+    font-size: 30px;
+  }
+  .lt-balance.is-compact .lt-balance-big {
+    font-size: 26px;
+  }
+  .lt-balance-unit {
+    grid-area: unit;
+    align-self: start;
+    justify-self: end;
+    margin-top: 0;
+    white-space: nowrap;
+  }
+}
+@media (min-width: 520px) {
+  .lt-balances {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .lt-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 /* iOS draws an empty date box shorter than the others and centres its text. */
 input[type="date"].lt-input {

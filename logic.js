@@ -1,22 +1,48 @@
 /* logic.js — the pure parts: dates, day counts, balances and wording.
    No DOM and no network, so `node logic.test.js` can check all of it. */
 
+/* The kinds of leave, in the order they're shown. `col` is the allowance
+   column in leave_entitlements; `cls` tints tiles, pills and rows. */
 export const KINDS = {
-  sick: { label: "Sick leave", short: "Sick", letter: "S" },
-  departmental: { label: "Departmental leave", short: "Departmental", letter: "D" },
+  sick: { label: "Sick leave", short: "Sick", tab: "Sick", letter: "S", col: "sick_days", cls: "" },
+  departmental: { label: "Departmental leave", short: "Departmental", tab: "Dept.", letter: "D", col: "dept_days", cls: "is-dept" },
+  vacation: { label: "Vacation leave", short: "Vacation", tab: "Vacation", letter: "V", col: "vac_days", cls: "is-vac" },
 };
+export const KIND_KEYS = Object.keys(KINDS);
 
 // Records are kept and shown in Jamaica time (UTC−5 all year, no DST).
 export const TZ = "America/Jamaica";
 
-/* An employment number as typed → as stored: no spaces, upper case. */
+/* Employment numbers are JFB, the two-digit year the member joined, then
+   three more digits: JFB14027 joined in 2014. The database rules check the
+   same pattern (firebase/firestore.rules). */
+export const EMP_PREFIX = "JFB";
+export const EMP_RE = /^JFB[0-9]{5}$/;
+
+/* As typed → as stored: no spaces or dashes, upper case, and JFB added
+   when only the digits were typed ("14027" → "JFB14027"). */
 export function normaliseEmpNo(s) {
-  return String(s ?? "")
-    .replace(/\s+/g, "")
+  const t = String(s ?? "")
+    .replace(/[\s-]+/g, "")
     .toUpperCase();
+  return /^[0-9]+$/.test(t) ? EMP_PREFIX + t : t;
 }
 export function isValidEmpNo(s) {
-  return /^[A-Z0-9-]{1,20}$/.test(normaliseEmpNo(s));
+  return EMP_RE.test(normaliseEmpNo(s));
+}
+/* The part after JFB, for a box that shows JFB in front of it. */
+export function empDigits(s) {
+  const n = normaliseEmpNo(s);
+  return n.startsWith(EMP_PREFIX) ? n.slice(EMP_PREFIX.length) : n;
+}
+/* The year a member joined, from their number: JFB14027 → 2014, JFB98012 →
+   1998. A two-digit year after this one belongs to the last century. */
+export function joinYear(empNo, now = new Date()) {
+  const n = normaliseEmpNo(empNo);
+  if (!EMP_RE.test(n)) return null;
+  const yy = +n.slice(3, 5), cur = currentYear(now);
+  const y = 2000 + yy;
+  return y > cur ? y - 100 : y;
 }
 
 /* "2026-03-05" → a UTC date, so day maths never trips over time zones. */
@@ -68,7 +94,8 @@ export function yearsFor(record, now = new Date()) {
 
 /* What a record comes to in one year: for each kind of leave, the days
    allowed, taken and left, and the leave itself (newest first). `allowed`
-   is null when no allowance has been set for that year. */
+   is null when no allowance of that kind has been set for that year.
+   `kinds` lists the three in display order. */
 export function summarise(record, year) {
   const ent = (record?.entitlements || []).find((e) => +e.year === +year) || null;
   const entries = (record?.entries || [])
@@ -83,12 +110,34 @@ export function summarise(record, year) {
     const used = allowed ? Math.min(1, taken / allowed) : taken > 0 ? 1 : 0;
     return { kind, allowed, taken, left, used, count: list.length, over: left != null && left < 0 };
   };
-  return {
-    year: +year,
-    sick: one("sick", ent ? ent.sick_days : null),
-    departmental: one("departmental", ent ? ent.dept_days : null),
-    entries,
-  };
+  const out = { year: +year, entries };
+  for (const k of KIND_KEYS) out[k] = one(k, ent ? ent[KINDS[k].col] : null);
+  out.kinds = KIND_KEYS.map((k) => out[k]);
+  return out;
+}
+
+/* One allowance for many members ("Set allowances"). `vals` has days or
+   null per kind; null leaves that kind alone. With `replace` off only kinds
+   not yet set for the year are filled in, so carried-forward days survive.
+   Returns the full row to save for each member who gets a change; members
+   with nothing to change are left out (and their "updated" date stays). */
+export function bulkRows(members, year, vals, replace) {
+  const rows = [];
+  for (const m of members || []) {
+    const ent = (m.entitlements || []).find((e) => +e.year === +year);
+    const row = { emp_no: m.emp_no, year: +year };
+    let changed = false;
+    for (const k of KIND_KEYS) {
+      const col = KINDS[k].col;
+      const cur = ent?.[col] ?? null, v = vals?.[k] ?? null;
+      if (v != null && (replace || cur == null) && v !== cur) {
+        row[col] = v;
+        changed = true;
+      } else row[col] = cur;
+    }
+    if (changed) rows.push(row);
+  }
+  return rows;
 }
 
 /* ----- wording ----- */
@@ -156,18 +205,237 @@ export function initials(name) {
   return (first + last).toUpperCase();
 }
 
+/* ----- ranks ----- */
+/* The Brigade's ranks in the Division, lowest first; Supt. is the highest
+   here. `abbr` is what a member's record holds and shows; `id` files each
+   rank's allowance and must never change. To add a rank, add a line in its
+   place. */
+export const RANKS = [
+  { id: "ffr", abbr: "F/Fr.", name: "Firefighter" },
+  { id: "lcpl", abbr: "L/Cpl.", name: "Lance Corporal" },
+  { id: "cpl", abbr: "Cpl.", name: "Corporal" },
+  { id: "sgt", abbr: "Sgt.", name: "Sergeant" },
+  { id: "do", abbr: "D/O.", name: "District Officer" },
+  { id: "asupt", abbr: "Asst. Supt.", name: "Assistant Superintendent" },
+  { id: "supt", abbr: "Supt.", name: "Superintendent" },
+];
+const squash = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+/* Typed or imported text → one of RANKS, or null. Takes the short form or
+   the full name, whatever the case, spacing or dots: "F/Fr.", "FFR",
+   "firefighter", "Lance Corporal", "Cpl", "Asst Supt". */
+export function findRank(text) {
+  const s = squash(text);
+  if (!s) return null;
+  return RANKS.find((r) => r.id === s || squash(r.abbr) === s || squash(r.name) === s) || null;
+}
+/* How a member's rank is shown: the short form of a listed rank, or the
+   text as it was typed for anything else. */
+export function rankLabel(text) {
+  return findRank(text)?.abbr || String(text ?? "").trim();
+}
+
+/* ----- allowances by rank -----
+   The officer keeps one allowance per rank ({ rankId: { sick_days,
+   dept_days, vac_days } }). Members' own allowances are still saved on
+   their records, per year, so each one can differ (days carried forward). */
+const COLS = KIND_KEYS.map((k) => KINDS[k].col);
+const pickCols = (a) => Object.fromEntries(COLS.map((c) => [c, a?.[c] ?? null]));
+export function sameAllowance(a, b) {
+  return COLS.every((c) => (a?.[c] ?? null) === (b?.[c] ?? null));
+}
+export function hasAllowance(a) {
+  return COLS.some((c) => a?.[c] != null);
+}
+/* Give members their rank's allowance for `year`, filling in only what
+   they don't have yet, so days already entered (carried forward) are kept.
+   Also says who couldn't get one: no rank on the list, or no allowance set
+   for their rank. */
+export function fillRows(members, table, year) {
+  const out = { rows: [], noRank: [], noAllowance: [] };
+  for (const m of members || []) {
+    const r = findRank(m.rank);
+    if (!r) out.noRank.push(m);
+    else if (!hasAllowance(table?.[r.id])) out.noAllowance.push(m);
+    else {
+      const vals = Object.fromEntries(KIND_KEYS.map((k) => [k, table[r.id][KINDS[k].col] ?? null]));
+      out.rows.push(...bulkRows([m], year, vals, false));
+    }
+  }
+  return out;
+}
+/* When a rank's allowance changes from `before` to `after`: members of that
+   rank who have exactly `before` for `fromYear` or later move to `after`.
+   Anyone with their own figures (`kept`) is left alone, as are past years. */
+export function followRows(members, rankId, before, after, fromYear) {
+  const out = { rows: [], kept: [] };
+  if (!hasAllowance(before) || !hasAllowance(after) || sameAllowance(before, after)) return out;
+  for (const m of members || []) {
+    if (findRank(m.rank)?.id !== rankId) continue;
+    let own = false;
+    for (const e of m.entitlements || []) {
+      if (+e.year < +fromYear) continue;
+      if (sameAllowance(e, before)) out.rows.push({ emp_no: m.emp_no, year: +e.year, ...pickCols(after) });
+      else own = true;
+    }
+    if (own) out.kept.push(m);
+  }
+  return out;
+}
+/* A table of rank allowances from a backup or the database: only listed
+   ranks, only whole or half days from 0 to 366. Null if anything's wrong. */
+export function checkRankTable(t) {
+  if (t == null || typeof t !== "object" || Array.isArray(t)) return null;
+  const out = {};
+  for (const [id, a] of Object.entries(t)) {
+    if (!RANKS.some((r) => r.id === id) || a == null || typeof a !== "object") return null;
+    if (!COLS.every((c) => a[c] == null || (typeof a[c] === "number" && a[c] >= 0 && a[c] <= 366 && roundHalf(a[c]) === a[c]))) return null;
+    if (hasAllowance(a)) out[id] = pickCols(a);
+  }
+  return out;
+}
+
 /* Members matching a search box: name, employment number, rank or station. */
 export function matches(member, q) {
   const s = String(q || "").trim().toLowerCase();
   if (!s) return true;
-  return [member.full_name, member.emp_no, member.rank, member.station]
+  return [member.full_name, member.emp_no, member.rank, findRank(member.rank)?.name, member.station]
     .filter(Boolean)
     .some((v) => String(v).toLowerCase().includes(s));
 }
 
+/* ----- importing and exporting ----- */
+/* CSV text → rows of cells. Handles "quoted, cells", "" inside quotes and
+   rows pasted from a spreadsheet (tab-separated). Blank rows are dropped. */
+export function parseCsv(text) {
+  const src = String(text ?? "").replace(/^\uFEFF/, "");
+  const first = src.split(/\r?\n/, 1)[0];
+  const sep = (first.match(/\t/g) || []).length > (first.match(/,/g) || []).length ? "\t" : ",";
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (src[i + 1] === '"') (cell += '"'), i++;
+      else quoted = false;
+    } else if (c === '"' && cell === "") quoted = true;
+    else if (c === sep) row.push(cell), (cell = "");
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && src[i + 1] === "\n") i++;
+      row.push(cell), rows.push(row), (row = []), (cell = "");
+    } else cell += c;
+  }
+  if (cell !== "" || row.length) row.push(cell), rows.push(row);
+  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+}
+
+const HEADINGS = {
+  emp_no: ["empno", "employmentnumber", "employmentno", "number"],
+  full_name: ["fullname", "name"],
+  rank: ["rank"],
+  station: ["station"],
+};
+/* New members from a CSV or pasted rows: employment number, full name, rank,
+   station. A heading row is optional (columns are then found by name, in any
+   order). Members already in `existing` (employment numbers) are skipped.
+   Returns { add, skipped, problems }, problems as "Line 3: …". */
+export function membersFromCsv(text, existing = []) {
+  const rows = parseCsv(text);
+  const out = { add: [], skipped: 0, problems: [] };
+  if (!rows.length) return out;
+  const head = rows[0].map((h) => h.toLowerCase().replace(/[^a-z]/g, ""));
+  const hasHead = head.some((h) => Object.values(HEADINGS).some((alts) => alts.includes(h)));
+  const col = hasHead
+    ? Object.fromEntries(Object.entries(HEADINGS).map(([k, alts]) => [k, head.findIndex((h) => alts.includes(h))]))
+    : { emp_no: 0, full_name: 1, rank: 2, station: 3 };
+  if (col.emp_no < 0 || col.full_name < 0) {
+    out.problems.push("Line 1: couldn't find the employment number and name columns.");
+    return out;
+  }
+  const have = new Set(existing), seen = new Set();
+  rows.slice(hasHead ? 1 : 0).forEach((r, i) => {
+    const line = i + (hasHead ? 2 : 1);
+    const get = (k) => (col[k] >= 0 ? String(r[col[k]] ?? "").trim().replace(/\s+/g, " ") : "");
+    const emp_no = normaliseEmpNo(get("emp_no")), full_name = get("full_name"), station = get("station");
+    const rank = rankLabel(get("rank"));
+    let bad = "";
+    if (!isValidEmpNo(emp_no)) bad = `“${get("emp_no")}” isn't JFB and 5 digits.`;
+    else if (!full_name) bad = "no name.";
+    else if (rank && !findRank(rank)) bad = `rank “${rank}” isn't on the list: ${RANKS.map((r) => r.abbr).join(", ")}`;
+    else if (full_name.length > 120 || rank.length > 60 || station.length > 60) bad = "a name, rank or station is too long.";
+    else if (seen.has(emp_no)) bad = `${emp_no} is in the list twice.`;
+    if (bad) return out.problems.push(`Line ${line}: ${bad}`);
+    seen.add(emp_no);
+    if (have.has(emp_no)) return out.skipped++;
+    out.add.push({ emp_no, full_name, rank, station, active: true });
+  });
+  return out;
+}
+
+/* A backup made by "Download" → the members in it that aren't in
+   `existing`, with their allowances and leave, checked. */
+export function membersFromBackup(text, existing = []) {
+  const out = { add: [], skipped: 0, problems: [], rankAllowances: null };
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    out.problems.push("This isn't a Leave Tracker backup.");
+    return out;
+  }
+  const list = Array.isArray(data?.members) ? data.members : null;
+  if (!list) {
+    out.problems.push("This isn't a Leave Tracker backup.");
+    return out;
+  }
+  if (data.rank_allowances != null) {
+    out.rankAllowances = checkRankTable(data.rank_allowances);
+    if (!out.rankAllowances) out.problems.push("The rank allowances in this backup aren't right, so they won't be restored.");
+  }
+  const have = new Set(existing), seen = new Set();
+  const day = (v) => v == null || (typeof v === "number" && v >= 0 && v <= 366 && roundHalf(v) === v);
+  list.forEach((m, i) => {
+    const who = `Member ${i + 1}${m?.emp_no ? ` (${m.emp_no})` : ""}`;
+    const emp_no = normaliseEmpNo(m?.emp_no);
+    if (!isValidEmpNo(emp_no) || !String(m?.full_name || "").trim()) return out.problems.push(`${who}: no valid number or name.`);
+    if (seen.has(emp_no)) return out.problems.push(`${who}: in the backup twice.`);
+    seen.add(emp_no);
+    const entitlements = Array.isArray(m.entitlements) ? m.entitlements : [];
+    const entries = Array.isArray(m.entries) ? m.entries : [];
+    if (entitlements.some((e) => !(+e.year >= 2000 && +e.year <= 2100) || !KIND_KEYS.every((k) => day(e[KINDS[k].col]))))
+      return out.problems.push(`${who}: an allowance isn't right.`);
+    const badEntry = entries.find((e) => checkEntry({ ...e, days: Number(e.days) }));
+    if (badEntry) return out.problems.push(`${who}: leave from ${badEntry.start_date || "?"} isn't right.`);
+    if (have.has(emp_no)) return out.skipped++;
+    out.add.push({
+      emp_no,
+      full_name: String(m.full_name).trim(),
+      rank: rankLabel(m.rank),
+      station: String(m.station || "").trim(),
+      active: m.active !== false,
+      entitlements,
+      entries,
+    });
+  });
+  return out;
+}
+
+const csvCell = (v) => {
+  const t = String(v ?? "");
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+/* Every leave entry, one row each, for a spreadsheet. */
+export function leaveCsv(members) {
+  const rows = [["emp_no", "full_name", "rank", "station", "active", "kind", "start_date", "end_date", "days", "medical_certificate", "note"]];
+  for (const m of [...(members || [])].sort((a, b) => a.full_name.localeCompare(b.full_name)))
+    for (const e of [...(m.entries || [])].sort((a, b) => (a.start_date < b.start_date ? -1 : 1)))
+      rows.push([m.emp_no, m.full_name, m.rank, m.station, m.active ? "yes" : "no", e.kind, e.start_date, e.end_date, e.days, e.certified ? "yes" : "", e.note]);
+  return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
 /* Check a leave entry before it's saved; returns an error message or "". */
 export function checkEntry(e) {
-  if (!KINDS[e.kind]) return "Choose sick or departmental leave.";
+  if (!KINDS[e.kind]) return "Choose sick, departmental or vacation leave.";
   if (!parseDate(e.start_date)) return "Enter the first day of leave.";
   if (!parseDate(e.end_date)) return "Enter the last day of leave.";
   if (e.end_date < e.start_date) return "The last day can't be before the first.";

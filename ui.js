@@ -418,5 +418,7 @@ export const ClockIcon = ({ size = 18 }) => svg(size, html`<circle cx="12" cy="1
 export const ShieldIcon = ({ size = 18 }) =>
   svg(size, html`<path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.3-7.5 9.5-4.3-1.2-7.5-5-7.5-9.5V6z" /><path d="M9 12l2 2 4-4" />`);
 export const CheckIcon = ({ size = 12 }) => svg(size, html`<path d="M5 12.5l4.5 4.5L19 7.5" />`, "stroke-width:2.6");
+export const UploadIcon = ({ size = 16 }) => svg(size, html`<path d="M12 15V4M7 9l5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />`);
+export const DownloadIcon = ({ size = 16 }) => svg(size, html`<path d="M12 4v11M7 10l5 5 5-5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />`);
 export const TrashIcon = ({ size = 16 }) =>
   svg(size, html`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />`);
