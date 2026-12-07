@@ -1,39 +1,28 @@
 /* data.js — where records live.
-   With the Firebase web config in config.js, everything goes to Cloud
-   Firestore (rules: firebase/firestore.rules). Without it the app runs a
-   demo on this device only (made-up members, kept in localStorage), so it
-   can be tried before Firebase is set up. */
+   With the API address in config.js, everything goes through the Leave
+   Tracker API, a Neon Function next to the Postgres database (neon/api.mjs).
+   Without it the app runs a demo on this device only (made-up members, kept
+   in localStorage), so it can be tried before Neon is set up. */
 import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
-const FB = cfg.firebase || {};
-export const DEMO = !(FB.apiKey && FB.projectId);
+const API = String(cfg.api || "").replace(/\/+$/, "");
+export const DEMO = !API;
 export const DEMO_PASSWORD = "demo";
 
 /* ---------------------------------------------------------------- errors */
 export class AppError extends Error {}
-const WRONG_LOGIN = ["auth/invalid-credential", "auth/invalid-login-credentials", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"];
 function friendly(err) {
   if (err instanceof AppError) return err;
-  const code = String(err?.code || "");
   const msg = String(err?.message || err || "");
-  if (WRONG_LOGIN.includes(code)) return new AppError("Wrong email or password.");
-  if (code === "auth/too-many-requests") return new AppError("Too many tries. Wait a few minutes, then try again.");
-  if (code === "auth/user-disabled") return new AppError("This account has been switched off.");
-  if (code === "unavailable" || code === "auth/network-request-failed" || /failed to fetch|networkerror|load failed|network request failed/i.test(msg))
+  if (err instanceof TypeError || /failed to fetch|networkerror|load failed|network request failed/i.test(msg))
     return new AppError("Couldn't reach the server. Check your connection and try again.");
-  if (code === "unauthenticated" || code === "auth/user-token-expired" || code === "auth/requires-recent-login")
-    return new AppError("Your sign-in has expired. Sign in again.");
-  if (code === "permission-denied") return new AppError("This account can't make changes.");
-  if (code === "not-found") return new AppError("That member no longer exists. Reload the list.");
-  if (code === "resource-exhausted") return new AppError("Today's free Firebase limit has been reached. Try again tomorrow.");
   return new AppError(msg || "Something went wrong. Try again.");
 }
 
-/* Shape every member the same way, wherever it came from: Firestore keeps
-   allowances and leave as maps (keyed by year and by id), the demo as lists. */
+/* Shape every member the same way, wherever it came from. */
 const asList = (x, key) => (Array.isArray(x) ? x : Object.entries(x || {}).map(([k, v]) => ({ ...v, [key]: k })));
-const asISO = (t) => (t && typeof t.toDate === "function" ? t.toDate().toISOString() : t || null);
+const asISO = (t) => (t ? new Date(t).toISOString() : null);
 function shape(row) {
   if (!row) return null;
   return {
@@ -86,177 +75,116 @@ const fullRecord = (m) => ({
   entitlements: Object.fromEntries((m.entitlements || []).map((e) => [String(e.year), allowanceCols(e)])),
   entries: Object.fromEntries((m.entries || []).map((e) => [safeId(e.id), entryRow(e)])),
 });
-const BATCH = 400; // Firestore takes at most 500 writes per batch
-
-/* ============================================================ Firebase */
-/* One document per member in "members", ID = employment number, with their
-   allowances and leave inside it. Every write also sets updated_at to the
-   server's time (the rules insist), which is the "Updated" members see. */
-let fbP = null;
-function fb() {
-  if (fbP) return fbP;
-  fbP = import("./vendor/firebase.js").then(
-    (F) => {
-      const app = F.initializeApp(FB);
-      const auth = F.initializeAuth(app, { persistence: F.browserLocalPersistence });
-      const db = F.getFirestore(app);
-      // Tests only: talk to the Firebase emulators on this host.
-      if (cfg.emulatorHost) {
-        F.connectAuthEmulator(auth, `http://${cfg.emulatorHost}:9099`, { disableWarnings: true });
-        F.connectFirestoreEmulator(db, cfg.emulatorHost, 8080);
-      }
-      return { F, auth, db, member: (empNo) => F.doc(db, "members", empNo), rankDoc: () => F.doc(db, "settings", "allowances") };
-    },
-    () => {
-      fbP = null;
-      throw new AppError("Couldn't load the app. Check your connection and try again.");
-    },
-  );
-  return fbP;
+/* ================================================================ Neon */
+/* Every call goes to the API function. The officer's sign-in token (12 hours)
+   is kept in this browser and sent as a bearer token: no cookies. */
+const TOKEN_KEY = "lt:officer";
+const listeners = new Set();
+function readToken() {
+  try {
+    const t = JSON.parse(localStorage.getItem(TOKEN_KEY));
+    if (t?.token && t.exp * 1000 > Date.now() + 30_000) return t;
+  } catch {}
+  return null;
 }
+function setToken(t) {
+  if (t) localStorage.setItem(TOKEN_KEY, JSON.stringify(t));
+  else localStorage.removeItem(TOKEN_KEY);
+  const user = t ? { email: t.email } : null;
+  listeners.forEach((fn) => fn(user));
+}
+async function call(method, path, body, { officer = true } = {}) {
+  const headers = { "content-type": "application/json" };
+  if (officer) {
+    const t = readToken();
+    if (!t) {
+      setToken(null);
+      throw new AppError("Your sign-in has expired. Sign in again.");
+    }
+    headers.authorization = `Bearer ${t.token}`;
+  }
+  const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && officer) setToken(null);
+  if (!res.ok) throw new AppError(data.error || `Something went wrong (${res.status}). Try again.`);
+  return data;
+}
+const enc = encodeURIComponent;
 
-const firebaseBackend = {
+const neonBackend = {
   async lookup(empNo) {
     const n = normaliseEmpNo(empNo);
     if (!isValidEmpNo(n)) return null;
-    const { F, member } = await fb();
+    return shape((await call("GET", `/lookup/${enc(n)}`, undefined, { officer: false })).member);
+  },
+  async getUser() {
+    const t = readToken();
+    return t ? { email: t.email } : null;
+  },
+  async onAuthChange(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
+  async signIn(email, password) {
+    const t = await call("POST", "/auth/sign-in", { email, password }, { officer: false });
+    setToken(t);
+  },
+  async signOut() {
+    setToken(null);
+  },
+  async isAdmin() {
     try {
-      const snap = await F.getDoc(member(n));
-      return snap.exists() && snap.data().active ? shape(snap.data()) : null;
+      await call("GET", "/officer/me");
+      return true;
     } catch (e) {
-      // The rules refuse unknown and inactive numbers alike.
-      if (e?.code === "permission-denied") return null;
+      if (!readToken()) return false;
       throw e;
     }
   },
-  async getUser() {
-    const { auth } = await fb();
-    await auth.authStateReady();
-    return auth.currentUser;
-  },
-  async onAuthChange(fn) {
-    const { F, auth } = await fb();
-    return F.onAuthStateChanged(auth, (u) => fn(u || null));
-  },
-  async signIn(email, password) {
-    const { F, auth } = await fb();
-    const cred = await F.signInWithEmailAndPassword(auth, email.trim(), password);
-    return cred.user;
-  },
-  async signOut() {
-    const { F, auth } = await fb();
-    await F.signOut(auth);
-  },
-  /* The leave officer is a signed-in user with a document in /admins. */
-  async isAdmin() {
-    const { F, auth, db } = await fb();
-    if (!auth.currentUser) return false;
-    const snap = await F.getDoc(F.doc(db, "admins", auth.currentUser.uid));
-    return snap.exists();
-  },
   async listMembers() {
-    const { F, db } = await fb();
-    const snap = await F.getDocs(F.collection(db, "members"));
-    return snap.docs.map((d) => shape(d.data())).sort((a, b) => a.full_name.localeCompare(b.full_name));
+    return (await call("GET", "/officer/members")).members.map(shape);
   },
   async getMember(empNo) {
-    const { F, member } = await fb();
-    const snap = await F.getDoc(member(empNo));
-    return snap.exists() ? shape(snap.data()) : null;
+    return shape((await call("GET", `/officer/members/${enc(empNo)}`)).member);
   },
-  /* Add (original = null) or change a member's details. A new number moves
-     the whole record, leave included, to a document under that number. */
   async saveMember(original, f) {
-    const { F, db, member } = await fb();
     const emp_no = normaliseEmpNo(f.emp_no);
-    const fields = detailFields(f);
-    if (original === emp_no) {
-      await F.updateDoc(member(emp_no), { ...fields, updated_at: F.serverTimestamp() });
-      return emp_no;
-    }
-    await F.runTransaction(db, async (tx) => {
-      const clash = await tx.get(member(emp_no));
-      if (clash.exists()) throw new AppError("That employment number is already in use.");
-      if (!original) {
-        tx.set(member(emp_no), { emp_no, ...fields, entitlements: {}, entries: {}, created_at: F.serverTimestamp(), updated_at: F.serverTimestamp() });
-        return;
-      }
-      const old = await tx.get(member(original));
-      if (!old.exists()) throw new AppError("That member no longer exists. Reload the list.");
-      tx.set(member(emp_no), { ...old.data(), emp_no, ...fields, updated_at: F.serverTimestamp() });
-      tx.delete(member(original));
-    });
-    return emp_no;
+    return (await call("POST", "/officer/members", { original, emp_no, ...detailFields(f) })).emp_no;
   },
   async deleteMember(empNo) {
-    const { F, member } = await fb();
-    await F.deleteDoc(member(empNo));
+    await call("DELETE", `/officer/members/${enc(empNo)}`);
   },
-  /* `days` has sick_days, dept_days and vac_days (null = not set). */
   async saveAllowance(empNo, year, days) {
-    const { F, member } = await fb();
-    await F.updateDoc(member(empNo), new F.FieldPath("entitlements", String(year)), allowanceCols(days), "updated_at", F.serverTimestamp());
+    await call("PUT", `/officer/members/${enc(empNo)}/allowances/${+year}`, allowanceCols(days));
   },
-  /* Save many members' allowances at once: full rows from logic.bulkRows(). */
+  /* Many members' allowances at once: rows from logic.bulkRows() / fillRows(). */
   async bulkAllowance(rows) {
-    const { F, db, member } = await fb();
-    for (let i = 0; i < rows.length; i += BATCH) {
-      const b = F.writeBatch(db);
-      for (const r of rows.slice(i, i + BATCH))
-        b.update(member(r.emp_no), new F.FieldPath("entitlements", String(r.year)), allowanceCols(r), "updated_at", F.serverTimestamp());
-      await b.commit();
-    }
+    await call("POST", "/officer/allowances", { rows });
   },
   async saveEntry(empNo, e) {
-    const { F, member } = await fb();
-    await F.updateDoc(member(empNo), new F.FieldPath("entries", e.id || newId()), entryRow(e), "updated_at", F.serverTimestamp());
+    await call("POST", `/officer/members/${enc(empNo)}/entries`, { id: e.id || undefined, ...entryRow(e) });
   },
   async deleteEntry(empNo, id) {
-    const { F, member } = await fb();
-    await F.updateDoc(member(empNo), new F.FieldPath("entries", id), F.deleteField(), "updated_at", F.serverTimestamp());
+    await call("DELETE", `/officer/members/${enc(empNo)}/entries/${enc(id)}`);
   },
   /* Each rank's allowance: { rankId: { sick_days, dept_days, vac_days } }. */
   async getRankAllowances() {
-    const { F, rankDoc } = await fb();
-    const snap = await F.getDoc(rankDoc());
-    return snap.exists() ? readRankTable(snap.data().ranks) : {};
+    return readRankTable((await call("GET", "/officer/rank-allowances")).ranks);
   },
-  /* Save the table, and in the same go any members' allowances that follow
-     it (rows from logic.followRows / fillRows). */
+  /* Save the table, and in the same go any members' allowances that follow it. */
   async saveRankAllowances(table, rows = []) {
-    const { F, db, rankDoc, member } = await fb();
-    let first = true;
-    for (let i = 0; first || i < rows.length; i += BATCH - 1) {
-      const b = F.writeBatch(db);
-      if (first) b.set(rankDoc(), { ranks: table, updated_at: F.serverTimestamp() });
-      first = false;
-      for (const r of rows.slice(i, i + BATCH - 1))
-        b.update(member(r.emp_no), new F.FieldPath("entitlements", String(r.year)), allowanceCols(r), "updated_at", F.serverTimestamp());
-      await b.commit();
-    }
+    await call("PUT", "/officer/rank-allowances", { ranks: table, rows });
   },
   /* Add many new members (from a CSV, or a backup with their allowances and
-     leave). If any number already exists, the rules refuse the batch it's
-     in and nothing in that batch is saved. */
+     leave). All or nothing: if any number is already in use, nobody is added. */
   async importMembers(list) {
-    const { F, db, member } = await fb();
-    let added = 0;
-    for (let i = 0; i < list.length; i += BATCH) {
-      const b = F.writeBatch(db);
-      const part = list.slice(i, i + BATCH);
-      for (const m of part)
-        b.set(member(m.emp_no), { ...fullRecord(m), created_at: F.serverTimestamp(), updated_at: F.serverTimestamp() });
-      try {
-        await b.commit();
-      } catch (e) {
-        if (e?.code !== "permission-denied") throw e;
-        throw new AppError(
-          `${added ? `${added} added, then stopped` : "Nobody added"}: some of these numbers are already in use. Reload the list and import again; members already here are skipped.`,
-        );
-      }
-      added += part.length;
-    }
-    return added;
+    const members = list.map((m) => ({
+      emp_no: m.emp_no,
+      ...detailFields(m),
+      entitlements: (m.entitlements || []).map((e) => ({ year: +e.year, ...allowanceCols(e) })),
+      entries: (m.entries || []).map((e) => ({ id: e.id, ...entryRow(e) })),
+    }));
+    return (await call("POST", "/officer/import", { members })).added;
   },
 };
 
@@ -473,7 +401,7 @@ const demoBackend = {
   },
 };
 
-const backend = DEMO ? demoBackend : firebaseBackend;
+const backend = DEMO ? demoBackend : neonBackend;
 // Every call hands back a plain-English AppError on failure.
 export const api = Object.fromEntries(
   Object.entries(backend).map(([k, fn]) => [

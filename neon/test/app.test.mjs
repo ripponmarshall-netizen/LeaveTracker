@@ -1,0 +1,246 @@
+/* The app's own data layer (data.js) and screens in a real browser, against
+   the API function (neon/api.mjs) on a local Postgres with neon/schema.sql:
+   every call the app makes, as the officer and as the public, then the
+   lookup, officer list, promotion and rank-allowance screens.
+   Run: DATABASE_URL=postgres://… node neon/test/app.test.mjs
+   The database is wiped first, so never point this at the live one.
+   Needs Playwright with Chromium. */
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import pg from "pg";
+const { chromium, devices } = createRequire(import.meta.url)("playwright");
+
+const url = process.env.DATABASE_URL;
+if (!url || /neon\.tech/.test(url)) throw new Error("Set DATABASE_URL to a throwaway local Postgres.");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const out = process.env.SHOTS || ""; // a folder, to also save screenshots
+const SITE = 8769, API = 8770;
+
+// Start from nothing but the officer.
+const db = new pg.Client({ connectionString: url });
+await db.connect();
+await db.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret cascade");
+await db.query(fs.readFileSync(path.join(root, "neon/schema.sql"), "utf8"));
+await db.query("insert into officers (email, pass_hash) values ('officer@example.com', crypt('secret123', gen_salt('bf', 4)))");
+const { default: app } = await import("../api.mjs");
+
+// The API on its own port (a different origin from the site, as live).
+const api = http.createServer(async (req, res) => {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const body = chunks.length ? Buffer.concat(chunks) : undefined;
+  const r = await app.fetch(new Request(`http://127.0.0.1:${API}${req.url}`,
+    { method: req.method, headers: req.headers, body: ["GET", "HEAD"].includes(req.method) ? undefined : body }));
+  res.writeHead(r.status, Object.fromEntries(r.headers));
+  res.end(Buffer.from(await r.arrayBuffer()));
+}).listen(API);
+
+// The site, with config.js pointing at that API.
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json" };
+const CONFIG = `window.LT_CONFIG = { api: "http://127.0.0.1:${API}/", contact: "the Divisional leave officer", numericKeypad: true };`;
+const site = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split("?")[0]);
+  if (p === "/") p = "/index.html";
+  if (p === "/config.js") { res.setHeader("content-type", "text/javascript"); return res.end(CONFIG); }
+  const f = path.join(root, p);
+  if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.statusCode = 404; return res.end(); }
+  res.setHeader("content-type", types[path.extname(f)] || "application/octet-stream");
+  fs.createReadStream(f).pipe(res);
+}).listen(SITE);
+
+const b = await chromium.launch();
+try {
+  const ctx = await b.newContext({ ...devices["iPhone 13"], deviceScaleFactor: 1, colorScheme: "dark" });
+  const pgx = await ctx.newPage();
+  const errs = [];
+  pgx.on("pageerror", (e) => errs.push(String(e)));
+  await pgx.route(/fonts\.(googleapis|gstatic)/, (r) => r.abort());
+  await pgx.goto(`http://localhost:${SITE}/`);
+  await pgx.waitForSelector("#emp");
+
+  const results = await pgx.evaluate(async () => {
+    const { api, DEMO } = await import("/data.js");
+    const L = await import("/logic.js");
+    const out = [];
+    const ok = (cond, msg) => { if (!cond) throw new Error("FAILED: " + msg); out.push("✓ " + msg); };
+    const fails = async (p, re, msg) => { try { await p; } catch (e) { ok(re.test(e.message), `${msg} (“${e.message}”)`); return; } throw new Error("FAILED (no error): " + msg); };
+    const ff = { full_name: "Kerry-Ann Brown", rank: "F/Fr.", station: "Port Antonio", active: true };
+
+    ok(DEMO === false, "live mode, not the demo");
+    ok((await api.lookup("14027")) === null, 'public: unknown number is "no record"');
+    await fails(api.signIn("officer@example.com", "wrong"), /Wrong email or password/, "wrong password is refused kindly");
+    ok((await api.isAdmin()) === false, "signed out is not the officer");
+    await api.signIn("officer@example.com", "secret123");
+    ok((await api.getUser())?.email === "officer@example.com", "officer signed in");
+    ok((await api.isAdmin()) === true, "officer is admin");
+    ok((await api.listMembers()).length === 0, "starts empty");
+
+    ok((await api.saveMember(null, { emp_no: "14027", ...ff })) === "JFB14027", "add member (JFB added to digits)");
+    await fails(api.saveMember(null, { emp_no: "JFB14027", ...ff }), /already in use/, "same number twice is refused");
+    await api.saveAllowance("JFB14027", 2026, { sick_days: 10, dept_days: 20, vac_days: 15 });
+    await api.saveAllowance("JFB14027", 2025, { sick_days: 10, dept_days: null, vac_days: null });
+    await api.saveEntry("JFB14027", { kind: "vacation", start_date: "2026-08-03", end_date: "2026-08-07", days: 5, certified: true, note: " Approved " });
+    await api.saveEntry("JFB14027", { kind: "sick", start_date: "2026-03-05", end_date: "2026-03-06", days: 2, certified: true, note: "" });
+    let m = await api.getMember("JFB14027");
+    const t0 = m.updated_at;
+    ok(m.entries.length === 2 && m.entitlements.length === 2, "allowances and leave saved");
+    const vac = m.entries.find((e) => e.kind === "vacation");
+    ok(vac.certified === false && vac.note === "Approved", "medical cert only kept for sick leave; note trimmed");
+    ok(m.entitlements.find((e) => e.year === 2025).dept_days === null, "unset allowance stays unset");
+    const sick = m.entries.find((e) => e.kind === "sick");
+    await new Promise((r) => setTimeout(r, 20));
+    await api.saveEntry("JFB14027", { ...sick, days: 1.5 });
+    m = await api.getMember("JFB14027");
+    ok(m.entries.find((e) => e.id === sick.id).days === 1.5 && m.entries.length === 2, "edit leave in place");
+    await api.deleteEntry("JFB14027", sick.id);
+    m = await api.getMember("JFB14027");
+    ok(m.entries.length === 1 && m.updated_at > t0, 'delete leave moves "updated"');
+    const s = L.summarise(m, 2026);
+    ok(s.vacation.left === 10 && s.sick.taken === 0, "balances: 10 vacation days left");
+
+    ok((await api.importMembers([
+      { emp_no: "JFB18007", full_name: "Damion Campbell", rank: "firefighter", station: "Buff Bay", active: true },
+      { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Sgt.", station: "", active: true },
+    ])) === 2, "import two members");
+    await fails(api.importMembers([{ emp_no: "JFB18007", full_name: "Again", rank: "", station: "", active: true }]), /already in use/, "importing an existing number is refused");
+    let all = await api.listMembers();
+    ok(all.length === 3 && all[0].full_name === "Andre Clarke", "list members, A–Z");
+
+    ok(Object.keys(await api.getRankAllowances()).length === 0, "no rank allowances yet");
+    const table = { ffr: { sick_days: null, dept_days: null, vac_days: 18 } };
+    await api.saveRankAllowances(table);
+    ok(L.sameAllowance((await api.getRankAllowances()).ffr, table.ffr), "rank allowances saved");
+    const fill = L.fillRows(all.filter((x) => x.active), await api.getRankAllowances(), 2026);
+    ok(fill.rows.length === 1 && fill.rows[0].emp_no === "JFB18007" && fill.noAllowance.length === 1,
+      'give out by rank: only the F/Fr. without vacation ("firefighter" counts); no Sgt. allowance yet');
+    await api.bulkAllowance(fill.rows);
+    ok((await api.getMember("JFB18007")).entitlements[0].vac_days === 18, "bulk allowance saved");
+    ok((await api.getMember("JFB14027")).entitlements.find((e) => e.year === 2026).vac_days === 15, "others' allowance kept");
+    const raised = { ffr: { sick_days: null, dept_days: null, vac_days: 20 } };
+    const fo = L.followRows((await api.listMembers()).filter((x) => x.active), "ffr", table.ffr, raised.ffr, 2026);
+    ok(fo.rows.length === 1 && fo.rows[0].emp_no === "JFB18007" && fo.kept.length === 1, "raising F/Fr.: the one on the old figures follows, the other keeps theirs");
+    await api.saveRankAllowances(raised, fo.rows);
+    ok((await api.getMember("JFB18007")).entitlements[0].vac_days === 20 && (await api.getRankAllowances()).ffr.vac_days === 20, "table and followers saved together");
+    ok((await api.getMember("JFB14027")).entitlements.find((e) => e.year === 2026).vac_days === 15, "own figures untouched");
+
+    ok((await api.saveMember("JFB09115", { emp_no: "09116", full_name: "Andre Clarke", rank: "Sgt.", station: "Buff Bay", active: true })) === "JFB09116", "renumber");
+    ok((await api.getMember("JFB09115")) === null && (await api.getMember("JFB09116")).station === "Buff Bay", "record moved to the new number");
+    await fails(api.saveMember("JFB09116", { emp_no: "14027", full_name: "Andre Clarke", rank: "Sgt.", station: "", active: true }), /already in use/, "can't renumber onto someone else");
+    await api.saveMember("JFB18007", { emp_no: "18007", full_name: "Damion Campbell", rank: "F/Fr.", station: "Buff Bay", active: false });
+
+    const backup = JSON.stringify({ rank_allowances: await api.getRankAllowances(), members: await api.listMembers() });
+    await api.deleteMember("JFB14027");
+    ok((await api.getMember("JFB14027")) === null, "delete member");
+    const res = L.membersFromBackup(backup, (await api.listMembers()).map((x) => x.emp_no));
+    ok(res.add.length === 1 && res.skipped === 2 && !res.problems.length && res.rankAllowances.ffr.vac_days === 20, "backup: one member to restore, and the rank allowances");
+    await api.importMembers(res.add);
+    m = await api.getMember("JFB14027");
+    ok(m.entries.length === 1 && m.entries[0].kind === "vacation" && m.entitlements.length === 2, "restored with leave and allowances");
+    // For the promotion check below: a Sgt. allowance.
+    await api.saveRankAllowances({ ...raised, sgt: { sick_days: 12, dept_days: 20, vac_days: 21 } });
+
+    await api.signOut();
+    ok((await api.getUser()) === null, "signed out");
+    const rec = await api.lookup(" jfb 14027 ");
+    ok(rec?.full_name === "Kerry-Ann Brown" && rec.entries.length === 1 && rec.updated_at, "public: look up an active member");
+    ok((await api.lookup("18007")) === null, 'public: inactive member is "no record"');
+    ok((await api.lookup("99999")) === null && (await api.lookup("123")) === null, "public: unknown and malformed numbers");
+    await fails(api.saveAllowance("JFB14027", 2026, { sick_days: 99, dept_days: 99, vac_days: 99 }), /Sign in again/, "public: writes refused");
+    await fails(api.listMembers(), /Sign in again/, "public: listing refused");
+    await fails(api.getRankAllowances(), /Sign in again/, "public: rank allowances refused");
+
+    // A made-up token in storage gets nothing, and is thrown away.
+    localStorage.setItem("lt:officer", JSON.stringify({ token: "x.y.z", email: "officer@example.com", exp: Date.now() / 1000 + 3600 }));
+    await fails(api.deleteMember("JFB14027"), /Sign in again/, "a made-up token is refused");
+    ok((await api.getUser()) === null && (await api.isAdmin()) === false, "and the app forgets it");
+    return out;
+  });
+  console.log(results.join("\n"));
+
+  // Stored shape, straight from Postgres.
+  const q = async (sql, args) => (await db.query(sql, args)).rows;
+  const ents = await q("select year from entitlements where emp_no = 'JFB14027' order by year");
+  const [kab0] = await q("select * from members where emp_no = 'JFB14027'");
+  if (ents.map((r) => r.year).join() !== "2025,2026" || !kab0.updated_at || kab0.rank !== "F/Fr.") throw new Error("stored shape: " + JSON.stringify({ ents, kab0 }));
+  console.log("✓ stored as rows: one member, one allowance per year");
+
+  // UI: public lookup, then the officer's list.
+  const pg2 = pgx;
+  await pg2.goto(`http://localhost:${SITE}/`); await pg2.waitForSelector("#emp");
+  await pg2.fill("#emp", "14027"); await pg2.click("button[type=submit]");
+  await pg2.waitForSelector(".lt-balances"); await pg2.waitForTimeout(1200);
+  if (out) await pg2.screenshot({ path: `${out}/E1-public-record.png` });
+  const name = await pg2.textContent(".lt-name");
+  if (name !== "Kerry-Ann Brown") throw new Error("UI record shows " + name);
+  console.log("✓ UI: lookup shows the record");
+  if (await pg2.getByText("to go live").count()) throw new Error("UI: demo banner showing in live mode");
+  await pg2.goto(`http://localhost:${SITE}/`); await pg2.waitForSelector("#emp");
+  await pg2.fill("#emp", "18007"); await pg2.click("button[type=submit]"); await pg2.waitForSelector("#emp-error");
+  if (!/No record found for JFB18007/.test(await pg2.textContent("#emp-error"))) throw new Error("UI: inactive member was shown");
+  console.log("✓ UI: inactive member is not found");
+  await pg2.goto(`http://localhost:${SITE}/#admin`);
+  await pg2.fill("input[type=email]", "officer@example.com"); await pg2.fill("input[type=password]", "secret123");
+  await pg2.click("button[type=submit]"); await pg2.waitForSelector(".lt-member"); await pg2.waitForTimeout(800);
+  const names = await pg2.$$eval(".lt-member-name", (els) => els.map((e) => e.textContent));
+  if (names.join() !== "Andre Clarke,Damion Campbell,Kerry-Ann Brown") throw new Error("UI admin list: " + names);
+  console.log("✓ UI: officer sees every member");
+  await pg2.reload(); await pg2.waitForSelector(".lt-member", { timeout: 15000 });
+  console.log("✓ UI: officer stays signed in after a reload");
+  if (out) await pg2.screenshot({ path: `${out}/E2-admin.png` });
+
+  // UI: promoting someone takes the officer to the new rank's allowance.
+  const cy = await pg2.evaluate(async () => (await import("/logic.js")).currentYear());
+  const days = async (emp) => {
+    const [r] = await q("select sick_days, dept_days, vac_days from entitlements where emp_no = $1 and year = $2", [emp, cy]);
+    return r ? `${r.sick_days}/${r.dept_days}/${r.vac_days}` : "none";
+  };
+  await pg2.getByText("Kerry-Ann Brown", { exact: true }).click();
+  const sheet = pg2.locator("[aria-modal=true]");
+  await sheet.getByRole("radio", { name: "Details" }).click();
+  await sheet.getByLabel("Rank").selectOption("Sgt.");
+  await sheet.getByText(`New rank: saving takes you to their ${cy} allowance.`).waitFor();
+  await sheet.getByRole("button", { name: "Save details" }).click();
+  await sheet.locator(".lt-promo").waitFor();
+  if (await sheet.getByRole("radio", { name: "Allowance" }).getAttribute("aria-checked") !== "true") throw new Error("UI: promotion did not open Allowance");
+  if (await sheet.getByRole("radio", { name: String(cy) }).getAttribute("aria-checked") !== "true") throw new Error("UI: promotion did not pick this year");
+  const chip = sheet.locator(".lt-chip-btn");
+  const chipText = (await chip.textContent()).replace(/\s+/g, " ");
+  if (!chipText.includes("Use the Sgt. allowance: S 12 · D 20 · V 21")) throw new Error("UI promotion chip: " + chipText);
+  await pg2.waitForTimeout(500);
+  if (out) await pg2.screenshot({ path: `${out}/E3-promotion.png` });
+  await chip.click();
+  await sheet.getByRole("button", { name: `Save ${cy} allowance` }).click();
+  await sheet.locator(".lt-promo").waitFor({ state: "detached" });
+  const [kab] = await q("select rank from members where emp_no = 'JFB14027'");
+  if (kab.rank !== "Sgt." || (await days("JFB14027")) !== "12/20/21") throw new Error("UI promotion saved: " + kab.rank + " " + (await days("JFB14027")));
+  console.log("✓ UI: a promotion offers the new rank's allowance, and saves it");
+  await sheet.getByRole("button", { name: "Close" }).first().click();
+  await sheet.waitFor({ state: "detached" });
+
+  // UI: Rank allowances. Raising Sgt. moves the Sgt. on the old figures; then give out this year.
+  await pg2.getByRole("button", { name: "Rank allowances" }).click();
+  const dlg = pg2.locator("[aria-modal=true]");
+  const vacBox = (rank) => dlg.getByLabel(`${rank}, Vacation leave (days)`);
+  if (await vacBox("Firefighter").inputValue() !== "20" || await vacBox("Sergeant").inputValue() !== "21") throw new Error("UI rank table did not load");
+  await vacBox("Sergeant").fill("22");
+  await dlg.getByText("Saving moves 1 member on the old figures to the new ones").waitFor();
+  if (out) { await pg2.waitForTimeout(700); await pg2.screenshot({ path: `${out}/E4-rank-allowances.png` }); }
+  await dlg.getByRole("button", { name: "Save rank allowances" }).click();
+  await dlg.getByRole("button", { name: `Give 1 member their ${cy} allowance` }).click();
+  await dlg.getByText(`Every active member with a rank allowance has their ${cy} allowance.`).waitFor();
+  const [sgt] = await q("select sick_days, dept_days, vac_days from rank_allowances where rank_id = 'sgt'");
+  const got = [`${sgt.sick_days}/${sgt.dept_days}/${sgt.vac_days}`, await days("JFB14027"), await days("JFB09116")];
+  if (got.join() !== "12/20/22,12/20/22,12/20/22") throw new Error("UI rank allowances saved: " + got);
+  console.log("✓ UI: changing a rank allowance moves those on it, and gives it out for the year");
+  if (errs.length) throw new Error("page errors: " + JSON.stringify(errs));
+  console.log("✓ App against the API: all checks passed");
+} finally {
+  await b.close();
+  site.close();
+  api.close();
+  await db.end();
+}
+process.exit(0);

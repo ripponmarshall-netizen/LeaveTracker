@@ -1,0 +1,91 @@
+-- Leave Tracker database (Lakebase Postgres on Neon).
+-- Run once in the Neon console: SQL Editor → paste this whole file → Run.
+-- Safe to run again: it only creates what's missing.
+--
+-- Nobody reaches these tables from the browser. The API function
+-- (neon/api.mjs) is the only way in: it checks who's asking first.
+
+create extension if not exists pgcrypto;
+
+-- One row per member. The employment number is the key: JFB + 5 digits.
+create table if not exists members (
+  emp_no     text primary key check (emp_no ~ '^JFB[0-9]{5}$'),
+  full_name  text not null check (length(btrim(full_name)) between 1 and 120),
+  rank       text check (length(rank) <= 60),
+  station    text check (length(station) <= 60),
+  active     boolean not null default true,
+  created_at timestamptz not null default now(),
+  -- What members see as "last updated": moved on every change.
+  updated_at timestamptz not null default now()
+);
+
+-- Days allowed per member per year. Null = no allowance of that kind.
+create table if not exists entitlements (
+  emp_no    text not null references members (emp_no) on update cascade on delete cascade,
+  year      int  not null check (year between 2000 and 2100),
+  sick_days numeric(4,1) check (sick_days between 0 and 366),
+  dept_days numeric(4,1) check (dept_days between 0 and 366),
+  vac_days  numeric(4,1) check (vac_days between 0 and 366),
+  primary key (emp_no, year)
+);
+
+-- Each spell of leave.
+create table if not exists entries (
+  id         text primary key,
+  emp_no     text not null references members (emp_no) on update cascade on delete cascade,
+  kind       text not null check (kind in ('sick', 'departmental', 'vacation')),
+  start_date date not null,
+  end_date   date not null check (end_date >= start_date),
+  days       numeric(4,1) not null check (days > 0 and days <= 366),
+  certified  boolean not null default false,
+  note       text check (length(note) <= 500)
+);
+create index if not exists entries_emp_no on entries (emp_no);
+
+-- Each rank's yearly allowance, kept by the officer (logic.js RANKS ids).
+create table if not exists rank_allowances (
+  rank_id   text primary key,
+  sick_days numeric(4,1) check (sick_days between 0 and 366),
+  dept_days numeric(4,1) check (dept_days between 0 and 366),
+  vac_days  numeric(4,1) check (vac_days between 0 and 366)
+);
+
+-- The leave officer(s). Passwords are stored only as bcrypt hashes.
+-- Add one (see README): insert into officers (email, pass_hash)
+--   values ('officer@example.com', crypt('a long password', gen_salt('bf', 12)));
+create table if not exists officers (
+  id            bigint generated always as identity primary key,
+  email         text not null unique check (email = lower(btrim(email))),
+  pass_hash     text not null,
+  -- Bump to sign the officer out everywhere (changing the password does it).
+  token_version int not null default 1,
+  created_at    timestamptz not null default now()
+);
+
+-- Failed sign-ins, to slow down password guessing.
+create table if not exists login_failures (
+  email text not null,
+  at    timestamptz not null default now()
+);
+create index if not exists login_failures_email_at on login_failures (email, at);
+
+-- The key the API signs sign-in tokens with. Made here, never leaves the database.
+create table if not exists app_secret (
+  id  int primary key default 1 check (id = 1),
+  key text not null
+);
+insert into app_secret (key)
+  values (encode(gen_random_bytes(32), 'base64'))
+  on conflict (id) do nothing;
+
+-- A new password signs the officer out on every device.
+create or replace function officers_bump_token() returns trigger language plpgsql as $$
+begin
+  if new.pass_hash is distinct from old.pass_hash then
+    new.token_version := old.token_version + 1;
+  end if;
+  return new;
+end $$;
+drop trigger if exists officers_bump_token on officers;
+create trigger officers_bump_token before update on officers
+  for each row execute function officers_bump_token();

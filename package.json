@@ -5,5 +5,15 @@
   "type": "module",
   "scripts": {
     "test": "node logic.test.js"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.17",
+    "@neon/env": "^2.1.20",
+    "@neon/functions": "^0.11.0",
+    "hono": "^4.13.23",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

@@ -7,32 +7,70 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
       - name: Leave maths and wording
         run: node logic.test.js
       - name: Files the site needs
         run: |
           python3 -m json.tool manifest.json > /dev/null
           for f in index.html styles.css config.js app.js ui.js data.js logic.js \
-                   vendor/preact-htm.js vendor/firebase.js assets/jfb-crest.png \
+                   vendor/preact-htm.js assets/jfb-crest.png \
                    assets/jfb-crest-96.png assets/jfb-logo.png apple-touch-icon.png \
-                   icon-192.png icon-512.png favicon.png; do
+                   icon-192.png icon-512.png favicon.png neon/schema.sql neon/api.mjs; do
             test -s "$f" || { echo "missing: $f"; exit 1; }
           done
-      - name: Install the Firebase emulators and a browser
+          if grep -rIl "postgres\(ql\)\?://[^@ ]*:[^@ ]*@[^ ]*neon\.tech" --exclude-dir=node_modules --exclude-dir=.git .; then
+            echo "A Neon connection string is in the repo. Remove it and reset that password."; exit 1
+          fi
+      - name: Install the API's packages and a browser
         run: |
-          npm i --no-save --no-audit --no-fund firebase-tools@15.38.1 firebase@13.4.0 \
-            @firebase/rules-unit-testing@6.0.0 playwright@1.65.2
+          npm ci --no-audit --no-fund
+          npm i --no-save --no-audit --no-fund playwright@1.65.2
           npx playwright install --with-deps chromium
-      - name: Security rules, then the app's data layer, against the emulators
-        run: >-
-          npx firebase emulators:exec --only auth,firestore --project demo-leave-tracker
-          "node firebase/test/rules.test.mjs && node firebase/test/app.test.mjs"
+      - name: The API function against Postgres
+        run: node neon/test/api.test.mjs
+      - name: The app in a browser against the API
+        run: node neon/test/app.test.mjs
+
+  # After the tests pass on main: put the API live on Neon (the production
+  # branch). Needs the repo secret NEON_API_KEY (see README). Skipped without it.
+  deploy-api:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: deploy-api
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: flat-hall-77771182
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy the API function
+        run: |
+          if [ -z "$NEON_API_KEY" ]; then
+            echo "::warning::No NEON_API_KEY secret, so the API was not deployed. See README."; exit 0
+          fi
+          npm ci --no-audit --no-fund
+          npx -y neon@9.15.1 deploy --branch production --no-env-pull --yes
+          url=$(npx -y neon@9.15.1 functions get api --branch production -o json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log((j.function||j).invocation_url||"")})')
+          echo "API address: $url"
+          echo "### API address for config.js" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$url\`" >> "$GITHUB_STEP_SUMMARY"
+          test -n "$url"
+          curl -fsS "$url/" && echo

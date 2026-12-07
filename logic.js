@@ -14,8 +14,8 @@ export const KIND_KEYS = Object.keys(KINDS);
 export const TZ = "America/Jamaica";
 
 /* Employment numbers are JFB, the two-digit year the member joined, then
-   three more digits: JFB14027 joined in 2014. The database rules check the
-   same pattern (firebase/firestore.rules). */
+   three more digits: JFB14027 joined in 2014. The database checks the
+   same pattern (neon/schema.sql). */
 export const EMP_PREFIX = "JFB";
 export const EMP_RE = /^JFB[0-9]{5}$/;
 
