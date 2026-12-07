@@ -60,18 +60,19 @@ await t("members: add, change, numbers checked, leave and allowances", async () 
   assert.equal((await call("POST", "/officer/members", { emp_no: "JFB14027", ...ff })).status, 409);
   assert.equal((await call("POST", "/officer/members", { emp_no: "JFB1402", ...ff })).status, 400);
   assert.equal((await call("POST", "/officer/members", { emp_no: "JFB14028", ...ff, full_name: "  " })).status, 400);
-  assert.equal((await call("PUT", "/officer/members/JFB14027/allowances/2026", { sick_days: 10, dept_days: 20, vac_days: 15 })).status, 200);
+  assert.equal((await call("PUT", "/officer/members/JFB14027/allowances/2026", { sick_days: 10, dept_days: 20 })).status, 200);
   assert.equal((await call("PUT", "/officer/members/JFB14027/allowances/2026", { sick_days: 1.3 })).status, 400);
   assert.equal((await call("PUT", "/officer/members/JFB99999/allowances/2026", { sick_days: 1 })).status, 404);
   const before = (await call("GET", "/officer/members/JFB14027")).body.member.updated_at;
   await new Promise((r) => setTimeout(r, 15));
   const { id } = (await call("POST", "/officer/members/JFB14027/entries",
     { kind: "sick", start_date: "2026-03-05", end_date: "2026-03-07", days: 3, certified: true, note: " Cert " })).body;
-  assert.equal((await call("POST", "/officer/members/JFB14027/entries", { kind: "vacation", start_date: "2026-03-07", end_date: "2026-03-05", days: 1 })).status, 400);
+  assert.equal((await call("POST", "/officer/members/JFB14027/entries", { kind: "departmental", start_date: "2026-03-07", end_date: "2026-03-05", days: 1 })).status, 400);
+  assert.equal((await call("POST", "/officer/members/JFB14027/entries", { kind: "vacation", start_date: "2026-03-05", end_date: "2026-03-05", days: 1 })).status, 400, "vacation leave isn't tracked");
   assert.equal((await call("POST", "/officer/members/JFB14027/entries", { kind: "maternity", start_date: "2026-03-05", end_date: "2026-03-05", days: 1 })).status, 400);
   const m = (await call("GET", "/officer/members/JFB14027")).body.member;
   assert.equal(m.full_name, "Kerry-Ann Brown");
-  assert.deepEqual(m.entitlements, [{ year: 2026, sick_days: 10, dept_days: 20, vac_days: 15 }]);
+  assert.deepEqual(m.entitlements, [{ year: 2026, sick_days: 10, dept_days: 20 }]);
   assert.deepEqual(m.entries, [{ id, kind: "sick", start_date: "2026-03-05", end_date: "2026-03-07", days: 3, certified: true, note: "Cert" }]);
   assert.ok(m.updated_at > before, "updated moves");
   await call("POST", "/officer/members/JFB14027/entries", { id, kind: "sick", start_date: "2026-03-05", end_date: "2026-03-06", days: 1.5 });
@@ -103,22 +104,59 @@ await t("renumbering moves leave and allowances; can't take someone else's numbe
 await t("rank allowances and the members who follow them", async () => {
   assert.deepEqual((await call("GET", "/officer/rank-allowances")).body.ranks, {});
   assert.equal((await call("PUT", "/officer/rank-allowances", { ranks: { insp: { sick_days: 1 } } })).status, 400);
-  const ranks = { ffr: { sick_days: 10, dept_days: 20, vac_days: 18 }, sgt: { sick_days: 12, dept_days: 24, vac_days: 25 } };
-  const rows = [{ emp_no: "JFB09115", year: 2026, sick_days: 12, dept_days: 24, vac_days: 25 }];
+  const ranks = { ffr: { sick_days: 10, dept_days: 20 }, sgt: { sick_days: 12, dept_days: 24 } };
+  const rows = [{ emp_no: "JFB09115", year: 2026, sick_days: 12, dept_days: 24 }];
   assert.equal((await call("PUT", "/officer/rank-allowances", { ranks, rows })).status, 200);
   assert.deepEqual((await call("GET", "/officer/rank-allowances")).body.ranks, ranks);
-  assert.equal((await call("GET", "/officer/members/JFB09115")).body.member.entitlements[0].vac_days, 25);
+  assert.equal((await call("GET", "/officer/members/JFB09115")).body.member.entitlements[0].dept_days, 24);
   // A bad row undoes the table change too.
   assert.equal((await call("PUT", "/officer/rank-allowances", { ranks: {}, rows: [{ emp_no: "JFB0911", year: 2026 }] })).status, 400);
   assert.deepEqual((await call("GET", "/officer/rank-allowances")).body.ranks, ranks);
-  assert.equal((await call("POST", "/officer/allowances", { rows: [{ emp_no: "JFB14027", year: 2027, vac_days: 18 }] })).status, 200);
+  assert.equal((await call("POST", "/officer/allowances", { rows: [{ emp_no: "JFB14027", year: 2027, dept_days: 18 }] })).status, 200);
+});
+
+await t("a database from before v2.0: vacation leave is never shown, and the clean-up runs", async () => {
+  // As the live database was made: vac_days columns and vacation entries.
+  await admin.query("alter table entitlements add column vac_days numeric(4,1)");
+  await admin.query("alter table rank_allowances add column vac_days numeric(4,1)");
+  await admin.query("alter table entries drop constraint entries_kind_check, add constraint entries_kind_check check (kind in ('sick', 'departmental', 'vacation'))");
+  await admin.query("update entitlements set vac_days = 15 where emp_no = 'JFB14027'");
+  await admin.query("update rank_allowances set vac_days = 18");
+  await admin.query("insert into rank_allowances (rank_id, vac_days) values ('lcpl', 18)");
+  await admin.query("insert into entries (id, emp_no, kind, start_date, end_date, days) values ('old-vac', 'JFB14027', 'vacation', '2026-01-05', '2026-01-09', 5)");
+  const noVacation = (m) => {
+    assert.ok(m.entries.length && m.entries.every((e) => e.kind !== "vacation"), JSON.stringify(m.entries));
+    assert.ok(m.entitlements.length && m.entitlements.every((e) => !("vac_days" in e)), JSON.stringify(m.entitlements));
+  };
+  noVacation((await call("GET", "/lookup/JFB14027", undefined, "")).body.member);
+  noVacation((await call("GET", "/officer/members/JFB14027")).body.member);
+  noVacation((await call("GET", "/officer/members")).body.members.find((x) => x.emp_no === "JFB14027"));
+  const ranks = (await call("GET", "/officer/rank-allowances")).body.ranks;
+  assert.deepEqual(ranks.ffr, { sick_days: 10, dept_days: 20 });
+  assert.deepEqual(ranks.lcpl, { sick_days: null, dept_days: null }, "a rank with only a vacation figure reads as none");
+  // Saving still works with the old columns there, and leaves them alone.
+  assert.equal((await call("PUT", "/officer/members/JFB14027/allowances/2026", { sick_days: 11, dept_days: 21 })).status, 200);
+  const [row] = (await admin.query("select sick_days, dept_days, vac_days from entitlements where emp_no = 'JFB14027' and year = 2026")).rows;
+  assert.deepEqual(row, { sick_days: 11, dept_days: 21, vac_days: 15 });
+  assert.equal((await call("PUT", "/officer/rank-allowances", { ranks: { ffr: ranks.ffr, sgt: ranks.sgt } })).status, 200);
+  // The optional clean-up at the end of schema.sql, exactly as written there.
+  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8").split("\n");
+  const from = schema.findIndex((l) => l.startsWith("-- delete from entries where kind = 'vacation'"));
+  assert.ok(from > 0, "clean-up block is in schema.sql");
+  await admin.query(schema.slice(from).filter((l) => l.startsWith("--")).map((l) => l.replace(/^-- ?/, "")).join("\n"));
+  const cols = (await admin.query("select table_name from information_schema.columns where column_name = 'vac_days'")).rows;
+  assert.deepEqual(cols, []);
+  assert.equal((await admin.query("select count(*)::int n from entries where kind = 'vacation'")).rows[0].n, 0);
+  noVacation((await call("GET", "/lookup/JFB14027", undefined, "")).body.member);
+  assert.equal((await call("PUT", "/officer/members/JFB14027/allowances/2026", { sick_days: 10, dept_days: 20 })).status, 200);
+  await admin.query("delete from rank_allowances where rank_id = 'lcpl'");
 });
 
 await t("import is all or nothing", async () => {
   const two = [
     { emp_no: "JFB18007", full_name: "Damion Campbell", rank: "F/Fr.", station: "Buff Bay",
-      entitlements: [{ year: 2026, sick_days: 10, dept_days: null, vac_days: 15 }],
-      entries: [{ id: "v1", kind: "vacation", start_date: "2026-08-03", end_date: "2026-08-07", days: 5 }] },
+      entitlements: [{ year: 2026, sick_days: 10, dept_days: null }],
+      entries: [{ id: "v1", kind: "departmental", start_date: "2026-08-03", end_date: "2026-08-07", days: 5 }] },
     { emp_no: "JFB14027", full_name: "Already Here" },
   ];
   assert.equal((await call("POST", "/officer/import", { members: two })).status, 409);

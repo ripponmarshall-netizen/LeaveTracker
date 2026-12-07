@@ -1,30 +1,38 @@
 /* app.js — Leave Tracker screens.
    #        a member types their employment number
    #me      their record: what's left, what's taken, when it was updated
-   #admin   the leave officer signs in and keeps the records */
+   #admin   the leave officer signs in and keeps the records
+   Phones get one column; from 960px wide the record and the officer's
+   area spread out into columns (styles.css), and a member's sheet opens as
+   a panel from the right instead of rising from the bottom. */
 import {
   html, render, useState, useEffect, useRef, useMemo,
   Card, SectionHead, SegToggle, AnimatedNumber, Collapse, Ring, AnimatedRow, Modal, ModalHead,
   Field, Switch, Spinner, showToast, ToastHost, askConfirm, ConfirmHost, cx,
   LockIcon, XIcon, SearchIcon, PlusIcon, ArrowLeftIcon, LogoutIcon, RefreshIcon, CalendarIcon,
-  ClockIcon, ShieldIcon, CheckIcon, TrashIcon, UploadIcon, DownloadIcon,
+  ClockIcon, ShieldIcon, CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon,
 } from "./ui.js";
 import * as L from "./logic.js";
 import { api, DEMO, DEMO_PASSWORD } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "1.2";
+const VERSION = "2.0";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 const CREST = "assets/jfb-crest.png";
 const CREST_SM = "assets/jfb-crest-96.png";
 const LOGO = "assets/jfb-logo.png";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
-const daysWord = (n) => (L.roundHalf(n) === 1 ? "day" : "days");
+const daysWord = (n) => (Math.abs(L.roundHalf(n)) === 1 ? "day" : "days");
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const KIND_LIST = L.KIND_KEYS.map((k) => ({ key: k, ...L.KINDS[k] }));
 const kindCls = (kind) => L.KINDS[kind]?.cls || "";
 const NUMPAD = CFG.numericKeypad === false ? "text" : "numeric";
+const media = (q) => typeof window !== "undefined" && !!window.matchMedia && matchMedia(q).matches;
+// A mouse or trackpad: a desktop or laptop, perhaps shared at a station.
+const finePointer = () => media("(pointer: fine)");
 
 /* The employment-number box. JFB is printed in front, so members type only
    the digits, on the number pad. A whole number pasted in works too. */
@@ -39,9 +47,22 @@ function EmpNoInput({ value, onInput, big, inputRef, id, ...rest }) {
   </div>`;
 }
 
+/* A days box: text with the decimal pad, not type=number, so a mouse wheel
+   over it never changes the figure and there are no spinner arrows. */
+function DaysInput(props) {
+  return html`<input class="lt-input mono" type="text" inputmode="decimal" autocomplete="off" spellcheck=${false} ...${props} />`;
+}
+/* "10", "2,5", "" → 10, 2.5, null; anything else → NaN. */
+function numOrNull(s) {
+  const t = String(s ?? "").trim().replace(",", ".");
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : NaN;
+}
+
 /* ------------------------------------------------------------ theme */
 function applyTheme(pref) {
-  const t = pref === "auto" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : pref;
+  const t = pref === "auto" ? (media("(prefers-color-scheme: light)") ? "light" : "dark") : pref;
   document.documentElement.setAttribute("data-theme", t);
   document.getElementById("theme-color-meta")?.setAttribute("content", t === "light" ? "#f2f2f7" : "#000000");
 }
@@ -86,16 +107,18 @@ function Header({ route }) {
     addEventListener("scroll", on, { passive: true });
     return () => removeEventListener("scroll", on);
   }, []);
-  return html`<header class=${cx("lt-header", scrolled && "is-scrolled")}>
+  return html`<header class=${cx("lt-header", scrolled && "is-scrolled")} data-route=${route || "lookup"}>
     <div class="lt-header-inner">
-      <img class="lt-header-crest" src=${CREST_SM} alt="" width="34" height="34" />
-      <div class="lt-header-title">
-        <h1>Leave Tracker</h1>
-        <div>Portland Division · Jamaica Fire Brigade</div>
-      </div>
+      <a class="lt-brand" href="#" aria-label="Leave Tracker, check your leave">
+        <img class="lt-header-crest" src=${CREST_SM} alt="" width="34" height="34" />
+        <span class="lt-header-title">
+          <span class="lt-header-name">Leave Tracker</span>
+          <span class="lt-header-sub">Portland Division · Jamaica Fire Brigade</span>
+        </span>
+      </a>
       ${route === "admin"
-        ? html`<a class="lt-icon-btn" href="#" aria-label="Close and go back to leave lookup"><${XIcon} /></a>`
-        : html`<a class="lt-icon-btn" href="#admin" aria-label="Leave officer sign in" title="Leave officer"><${LockIcon} /></a>`}
+        ? html`<a class="lt-head-btn" href="#" aria-label="Close and go back to leave lookup"><${XIcon} /><span>Close</span></a>`
+        : html`<a class="lt-head-btn" href="#admin" aria-label="Leave officer sign in"><${LockIcon} size=${17} /><span>Leave officer</span></a>`}
     </div>
   </header>`;
 }
@@ -103,14 +126,13 @@ function Header({ route }) {
 function Footer({ pref, setPref }) {
   return html`<footer class="lt-footer">
     <img class="lt-footer-logo" src=${LOGO} alt="Jamaica Fire Brigade" />
-    <div>Leave Tracker · Portland Division</div>
     <div>Questions about your record? Speak to ${CONTACT}.</div>
     <div style="margin:12px 0 8px">
       <${SegToggle} small label="Theme" value=${pref} onChange=${setPref}
         options=${[{ v: "auto", l: "Auto" }, { v: "light", l: "Light" }, { v: "dark", l: "Dark" }]} />
     </div>
     <div>${CREDIT}</div>
-    <div>v${VERSION} · <a class="lt-link" href="#admin">Leave officer</a></div>
+    <div>Leave Tracker v${VERSION} · <a class="lt-link" href="#admin">Leave officer</a></div>
   </footer>`;
 }
 
@@ -132,12 +154,21 @@ function DemoBanner({ admin }) {
 function LookupView({ onFound }) {
   // Only the digits are typed; JFB is shown in front of the box.
   const [emp, setEmp] = useState(() => L.empDigits(localStorage.getItem("lt:emp") || ""));
-  const [remember, setRemember] = useState(() => localStorage.getItem("lt:remember") !== "0");
+  // Remembered by default on phones and tablets (someone's own), not on a
+  // computer, which may be shared at the station. Either way it's a choice.
+  const [remember, setRemember] = useState(() => {
+    const saved = localStorage.getItem("lt:remember");
+    return saved == null ? media("(pointer: coarse)") : saved === "1";
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [shake, setShake] = useState(0);
   const inputRef = useRef(null);
   const boxRef = useRef(null);
+  useEffect(() => {
+    // Ready to type on a computer; on a phone that would throw up the keyboard.
+    if (finePointer()) inputRef.current?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     const el = boxRef.current;
     if (!shake || !el) return;
@@ -148,6 +179,12 @@ function LookupView({ onFound }) {
   const fail = (msg) => {
     setError(msg);
     setShake((s) => s + 1);
+  };
+  const toggleRemember = (on) => {
+    setRemember(on);
+    localStorage.setItem("lt:remember", on ? "1" : "0");
+    // Switching it off forgets the number now, not at the next lookup.
+    if (!on) localStorage.removeItem("lt:emp");
   };
   const submit = async (e) => {
     e.preventDefault();
@@ -160,7 +197,6 @@ function LookupView({ onFound }) {
     try {
       const rec = await api.lookup(n);
       if (!rec) return fail(`No record found for ${n}. Check the number, or speak to ${CONTACT}.`);
-      localStorage.setItem("lt:remember", remember ? "1" : "0");
       if (remember) localStorage.setItem("lt:emp", n);
       else localStorage.removeItem("lt:emp");
       inputRef.current?.blur();
@@ -171,7 +207,7 @@ function LookupView({ onFound }) {
       setBusy(false);
     }
   };
-  return html`<main class="lt-page lt-view">
+  return html`<main class="lt-page lt-view is-lookup">
     <${DemoBanner} />
     <${Card} class="lt-hero">
       <div class="lt-hero-crest">
@@ -179,8 +215,8 @@ function LookupView({ onFound }) {
         <img src=${CREST} alt="Jamaica Fire Brigade crest" width="104" height="104" />
       </div>
       <div class="lt-unit">Portland Division</div>
-      <h2>Check your leave</h2>
-      <p>Enter your employment number to see your sick, departmental and vacation leave, and when your record was last updated.</p>
+      <h1 class="lt-hero-title">Check your leave</h1>
+      <p>Enter your employment number to see your sick and departmental leave, and when your record was last updated.</p>
       <form onSubmit=${submit} novalidate>
         <label class="sr-only" for="emp">Employment number, the digits after JFB</label>
         <div ref=${boxRef}>
@@ -195,19 +231,17 @@ function LookupView({ onFound }) {
         </button>
         <label class="lt-remember">
           <span>Remember my number on this device</span>
-          <input type="checkbox" class="lt-switch" checked=${remember} onChange=${(e) => setRemember(e.currentTarget.checked)} />
+          <input type="checkbox" class="lt-switch" checked=${remember} onChange=${(e) => toggleRemember(e.currentTarget.checked)} />
         </label>
       </form>
     <//>
-    <${Card}>
-      <div class="lt-facts">
-        <${Fact} tone="var(--sick)" icon=${CalendarIcon} title="Sick, departmental and vacation leave"
-          text="Days allowed, taken and left, for this year and the years before." />
-        <${Fact} tone="var(--ok)" icon=${ClockIcon} title="When it was last updated"
-          text="Your record shows the date and time the leave officer last changed it." />
-        <${Fact} tone="var(--dept)" icon=${ShieldIcon} title="Kept by the leave officer"
-          text=${`Only ${CONTACT} can change records. If something looks wrong, speak to them.`} />
-      </div>
+    <${Card} class="lt-facts">
+      <${Fact} tone="var(--sick)" icon=${CalendarIcon} title="Sick and departmental leave"
+        text="Days allowed, taken and left, for this year and the years before." />
+      <${Fact} tone="var(--ok)" icon=${ClockIcon} title="When it was last updated"
+        text="Your record shows the date and time the leave officer last changed it." />
+      <${Fact} tone="var(--dept)" icon=${ShieldIcon} title="Kept by the leave officer"
+        text=${`Only ${CONTACT} can change records. If something looks wrong, speak to them.`} />
     <//>
   </main>`;
 }
@@ -221,18 +255,17 @@ function Fact({ icon: Icon, title, text, tone }) {
 
 /* ============================================================ record */
 function UpdatedLine({ iso, onRefresh, busy }) {
-  const stale = L.isStale(iso);
-  const ago = L.fmtAgo(iso);
-  const Ago = ago ? ago[0].toUpperCase() + ago.slice(1) : "";
+  const stale = !!iso && L.isStale(iso);
+  const ago = iso ? cap(L.fmtAgo(iso)) : "";
   return html`<div class="lt-updated">
-    <span class=${cx("lt-dot", stale && "is-stale")} aria-hidden="true" />
+    <span class=${cx("lt-dot", (stale || !iso) && "is-stale")} aria-hidden="true" />
     <div style="flex:1;min-width:0">
-      <div>Updated <strong>${L.fmtStamp(iso)}</strong></div>
-      <div class="lt-faint" style="font-size:12px;margin-top:1px">
-        ${stale ? `${Ago}: recent leave may not be on it yet.` : Ago}
-      </div>
+      ${iso
+        ? html`<div>Updated <strong>${L.fmtStamp(iso)}</strong></div>
+            <div class="lt-faint" style="font-size:12px;margin-top:1px">${stale ? `${ago}: recent leave may not be on it yet.` : ago}</div>`
+        : html`<div>Not updated yet</div>`}
     </div>
-    ${onRefresh && html`<button type="button" class="lt-icon-btn" style="width:36px;height:36px" aria-label="Check for updates"
+    ${onRefresh && html`<button type="button" class="lt-icon-btn is-sm" aria-label="Check for updates" title="Check for updates"
       onClick=${onRefresh} disabled=${busy}>${busy ? html`<${Spinner} />` : html`<${RefreshIcon} size=${16} />`}</button>`}
   </div>`;
 }
@@ -241,7 +274,7 @@ function BalanceTile({ b, year, compact }) {
   const kind = L.KINDS[b.kind];
   const has = b.allowed != null;
   const big = has ? Math.abs(b.left) : b.taken;
-  const unit = !has ? `${daysWord(b.taken)} taken` : b.over ? `${daysWord(-b.left)} over` : `${daysWord(b.left)} left`;
+  const unit = !has ? `${daysWord(b.taken)} taken` : b.over ? `${daysWord(b.left)} over` : `${daysWord(b.left)} left`;
   return html`<div class=${cx("lt-balance", kindCls(b.kind), compact && "is-compact")}>
     <span key=${year} class="lt-sheen" aria-hidden="true" />
     <div class="lt-balance-top">
@@ -258,30 +291,47 @@ function BalanceTile({ b, year, compact }) {
   </div>`;
 }
 
+function Balances({ sum, year, compact }) {
+  return html`<div class="lt-balances" style=${{ "--n": sum.kinds.length }}>
+    ${sum.kinds.map((b) => html`<${BalanceTile} key=${b.kind} b=${b} year=${year} compact=${compact} />`)}
+  </div>`;
+}
+
 function EntryRow({ e, withYear, onClick }) {
   const Tag = onClick ? "button" : "div";
   return html`<${Tag} type=${onClick ? "button" : undefined} class="lt-entry" onClick=${onClick}>
     <span class=${cx("lt-entry-mark", kindCls(e.kind))} aria-hidden="true" />
     <span class="lt-entry-main">
-      <span class="lt-entry-title" style="display:block">
-        ${L.KINDS[e.kind].label}
+      <span class="lt-entry-title">
+        ${L.KINDS[e.kind]?.label || "Leave"}
         ${e.kind === "sick" && e.certified && html`<span class="lt-tag"><${CheckIcon} size=${10} /> Medical cert.</span>`}
       </span>
-      <span class="lt-entry-sub" style="display:block">${L.fmtRange(e.start_date, e.end_date, withYear)}</span>
-      ${e.note && html`<span class="lt-entry-note" style="display:block">${e.note}</span>`}
+      <span class="lt-entry-sub">${L.fmtRange(e.start_date, e.end_date, withYear)}</span>
+      ${e.note && html`<span class="lt-entry-note">${e.note}</span>`}
     </span>
     <span class="lt-entry-days mono">${L.fmtNum(e.days)}<small>${daysWord(e.days)}</small></span>
   <//>`;
 }
 
+/* The years a record's year switch offers: the newest few, always
+   including the one being shown. */
+function yearChoices(list, shown, max = 4) {
+  const ys = [...new Set(list)].sort((a, b) => b - a);
+  const top = ys.slice(0, ys.includes(shown) ? max : max - 1);
+  if (!top.includes(shown)) top.push(shown);
+  return top.sort((a, b) => b - a);
+}
+
 function RecordView({ record, onBack, onUpdate }) {
-  const years = useMemo(() => L.yearsFor(record), [record]);
   const [year, setYear] = useState(() => L.currentYear());
+  const years = useMemo(() => yearChoices(L.yearsFor(record), year), [record, year]);
   const [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(false);
   const sum = useMemo(() => L.summarise(record, year), [record, year]);
   const kindsThisYear = KIND_LIST.filter((k) => sum.entries.some((e) => e.kind === k.key));
-  const shown = filter === "all" ? sum.entries : sum.entries.filter((e) => e.kind === filter);
+  // A filter on a kind that's no longer there (after a refresh) shows all.
+  const showing = kindsThisYear.some((k) => k.key === filter) ? filter : "all";
+  const shown = showing === "all" ? sum.entries : sum.entries.filter((e) => e.kind === showing);
   useEffect(() => setFilter("all"), [year]);
   const refresh = async () => {
     setBusy(true);
@@ -302,49 +352,54 @@ function RecordView({ record, onBack, onUpdate }) {
   };
   const joined = L.joinYear(record.emp_no);
   const meta = [`Emp. No. ${record.emp_no}`, L.rankLabel(record.rank), record.station, joined && `Joined ${joined}`].filter(Boolean).join(" · ");
-  return html`<main class="lt-page lt-view">
+  return html`<main class="lt-page lt-view is-record">
     <${DemoBanner} />
-    <${Card}>
+    <${Card} class="lt-area-person">
       <div class="lt-person">
         <span class="lt-avatar" aria-hidden="true">${L.initials(record.full_name)}</span>
         <div style="min-width:0">
-          <div class="lt-name">${record.full_name}</div>
+          <h1 class="lt-name">${record.full_name}</h1>
           <div class="lt-meta">${meta}</div>
         </div>
       </div>
       <${UpdatedLine} iso=${record.updated_at} onRefresh=${refresh} busy=${busy} />
     <//>
-    <${Card}>
+    <${Card} class="lt-area-balance">
       <${SectionHead} title="Your balance" subtitle=${`Leave in ${year}`}
         right=${years.length > 1 && html`<${SegToggle} small label="Year" value=${year} onChange=${setYear}
-          options=${years.slice(0, 4).map((y) => ({ v: y, l: String(y) }))} />`} />
-      <div class="lt-balances">
-        ${sum.kinds.map((b) => html`<${BalanceTile} key=${b.kind} b=${b} year=${year} />`)}
-      </div>
+          options=${years.map((y) => ({ v: y, l: String(y) }))} />`} />
+      <${Balances} sum=${sum} year=${year} />
     <//>
-    <${Card}>
+    <${Card} class="lt-area-leave">
       <${SectionHead} title=${`Leave taken in ${year}`}
-        subtitle=${sum.entries.length ? `${sum.entries.length} ${sum.entries.length === 1 ? "entry" : "entries"}` : null} />
+        subtitle=${sum.entries.length ? plural(sum.entries.length, "entry", "entries") : null} />
       ${kindsThisYear.length > 1 && html`<div style="margin:-4px 0 6px">
-        <${SegToggle} small full label="Show" value=${filter} onChange=${setFilter}
-          options=${[{ v: "all", l: "All" }, ...kindsThisYear.map((k) => ({ v: k.key, l: k.tab }))]} />
+        <${SegToggle} small full label="Show" value=${showing} onChange=${setFilter}
+          options=${[{ v: "all", l: "All" }, ...kindsThisYear.map((k) => ({ v: k.key, l: k.short }))]} />
       </div>`}
       ${shown.length
-        ? html`<div class="lt-list" key=${year + filter}>
+        ? html`<div class="lt-list" key=${year + showing}>
             ${shown.map((e, i) => html`<${AnimatedRow} key=${e.id} index=${i}><${EntryRow} e=${e} /><//>`)}
           </div>`
         : html`<div class="lt-empty">No leave recorded in ${year}.</div>`}
     <//>
-    <div style="padding:0 2px 18px">
+    <div class="lt-area-back">
       <button type="button" class="lt-btn is-block" onClick=${onBack}><${ArrowLeftIcon} /> Check another number</button>
-      <p class="lt-hint" style="text-align:center;margin-top:12px">
-        Leave counts toward the year it starts in. Something not right? Speak to ${CONTACT}.
-      </p>
+      <p class="lt-hint">Leave counts toward the year it starts in. Something not right? Speak to ${CONTACT}.</p>
     </div>
   </main>`;
 }
 
 /* ============================================================= admin */
+// The member list's columns on a wide screen; the first sort is the usual.
+const SORTS = [
+  { key: "name", label: "Member", dir: 1 },
+  { key: "rank", label: "Rank", dir: 1 },
+  { key: "station", label: "Station", dir: 1 },
+  ...KIND_LIST.map((k) => ({ key: k.key, label: `${k.tab} left`, dir: 1, num: true })),
+  { key: "updated", label: "Updated", dir: -1 },
+];
+
 function AdminView() {
   const [user, setUser] = useState(undefined); // undefined while checking
   const [admin, setAdmin] = useState(null);
@@ -352,8 +407,10 @@ function AdminView() {
   const [loadErr, setLoadErr] = useState("");
   const [year, setYear] = useState(() => L.currentYear());
   const [q, setQ] = useState("");
+  const [sort, setSort] = useState({ key: "name", dir: 1 });
   const [sheet, setSheet] = useState(null); // { emp, tab }
-  const [entry, setEntry] = useState(null); // { emp, entry }
+  const [jump, setJump] = useState(null); // { year }: show this year in the sheet
+  const [entry, setEntry] = useState(null); // { emp, entry, year }
   const [adding, setAdding] = useState(false);
   const [table, setTable] = useState(null); // each rank's allowance
   const [tableErr, setTableErr] = useState("");
@@ -361,16 +418,21 @@ function AdminView() {
   const [importing, setImporting] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [leaving, setLeaving] = useState([]);
+  const searchRef = useRef(null);
 
   useEffect(() => {
-    let off;
-    api.getUser().then(setUser, () => setUser(null));
-    api.onAuthChange((u) => setUser(u)).then((f) => (off = f));
-    return () => off?.();
+    let off, gone = false;
+    api.getUser().then((u) => !gone && setUser(u), () => !gone && setUser(null));
+    api.onAuthChange((u) => setUser(u)).then((f) => (gone ? f() : (off = f)));
+    return () => {
+      gone = true;
+      off?.();
+    };
   }, []);
   useEffect(() => {
     setAdmin(null);
     setMembers(null);
+    setLoadErr("");
     if (!user) return;
     api.isAdmin().then(setAdmin, (e) => {
       setAdmin(false);
@@ -393,6 +455,18 @@ function AdminView() {
   useEffect(() => {
     if (admin) reload();
   }, [admin]);
+  // "/" jumps to the search box, as on most sites (not while typing or in a dialog).
+  useEffect(() => {
+    const on = (e) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.querySelector("[aria-modal=true]")) return;
+      if (!searchRef.current) return;
+      e.preventDefault();
+      searchRef.current.focus();
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
   // After a change, fetch just that member again (their "updated" date moves too).
   const refreshOne = async (emp, newEmp = emp) => {
     try {
@@ -404,6 +478,10 @@ function AdminView() {
     } catch (e) {
       showToast(e.message);
     }
+  };
+  const openSheet = (emp, tab = "leave") => {
+    setJump(null);
+    setSheet({ emp, tab });
   };
 
   if (user === undefined || (user && admin === null && !loadErr))
@@ -417,70 +495,78 @@ function AdminView() {
     const s = L.summarise(m, year);
     for (const k of L.KIND_KEYS) totals[k] += s[k].taken;
   }
-  const list = (members || []).filter((m) => L.matches(m, q));
+  const list = L.sortMembers((members || []).filter((m) => L.matches(m, q)), sort.key, sort.dir, year);
   const sheetMember = sheet && (members || []).find((m) => m.emp_no === sheet.emp);
-  const yearOpts = [L.currentYear() + 1, L.currentYear(), L.currentYear() - 1].map((y) => ({ v: y, l: String(y) }));
+  const cy = L.currentYear();
+  const yearOpts = [cy + 1, cy, cy - 1].map((y) => ({ v: y, l: String(y) }));
+  const sortBy = (s) => setSort((cur) => (cur.key === s.key ? { key: s.key, dir: -cur.dir } : { key: s.key, dir: s.dir }));
 
   return html`
-    <main class="lt-page is-wide lt-view">
+    <main class="lt-page lt-view is-admin">
       <${DemoBanner} admin />
-      <${Card}>
+      <${Card} class="lt-admin-side">
         <${SectionHead} title="Leave records"
           subtitle=${html`<span class="lt-signed"><span>Signed in as ${user.email}</span></span>`}
           right=${html`<button type="button" class="lt-btn is-sm" onClick=${async () => { await api.signOut(); showToast("Signed out"); }}>
             <${LogoutIcon} size=${15} /> Sign out</button>`} />
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+        <div class="lt-inline">
           <span class="label">Totals for</span>
           <${SegToggle} small label="Year" value=${year} onChange=${setYear} options=${yearOpts} />
         </div>
-        <div class="lt-stats">
-          <div class="lt-stat"><div class="lt-stat-num"><${AnimatedNumber} value=${active.length} from=${0} format=${(n) => String(Math.round(n))} /></div><div class="lt-stat-label">Active members</div></div>
-          ${KIND_LIST.map((k) => html`<div key=${k.key} class=${cx("lt-stat", k.cls || "is-sick")}>
+        <div class="lt-stats" style=${{ "--n": KIND_LIST.length + 1 }}>
+          <div class="lt-stat"><div class="lt-stat-num"><${AnimatedNumber} value=${active.length} from=${0} format=${(n) => String(Math.round(n))} /></div>
+            <div class="lt-stat-label">Active members</div></div>
+          ${KIND_LIST.map((k) => html`<div key=${k.key} class=${cx("lt-stat", k.cls)}>
             <div class="lt-stat-num"><${AnimatedNumber} value=${totals[k.key]} from=${0} format=${L.fmtNum} /></div>
-            <div class="lt-stat-label">${k.short} days taken</div></div>`)}
+            <div class="lt-stat-label">${k.tab} days taken</div></div>`)}
         </div>
-        <div class="lt-toolbar">
-          <button type="button" class="lt-btn is-accent" onClick=${() => setAdding(true)}><${PlusIcon} /> Add member</button>
-          <button type="button" class="lt-btn" onClick=${() => setRankDlg(true)} disabled=${!table}><${CalendarIcon} size=${17} /> Rank allowances</button>
+        <div class="lt-actions">
+          <button type="button" class="lt-btn is-accent is-add" onClick=${() => setAdding(true)}><${PlusIcon} /> Add member</button>
+          <button type="button" class="lt-btn is-rank" onClick=${() => setRankDlg(true)} disabled=${!table}><${CalendarIcon} size=${17} /> Rank allowances</button>
+          <button type="button" class="lt-btn is-sm is-imp" onClick=${() => setImporting(true)} disabled=${members == null}><${UploadIcon} /> Import members</button>
+          <button type="button" class="lt-btn is-sm is-dl" onClick=${() => setDownloading(true)} disabled=${!members?.length}><${DownloadIcon} /> Download</button>
         </div>
-        ${tableErr && html`<div class="lt-error" style="margin:-2px 0 10px">
-          Rank allowances couldn't load (${tableErr}). Reload to try again.
-        </div>`}
-        <div class="lt-toolbar is-quiet">
-          <button type="button" class="lt-btn" onClick=${() => setImporting(true)} disabled=${members == null}><${UploadIcon} /> Import members</button>
-          <button type="button" class="lt-btn" onClick=${() => setDownloading(true)} disabled=${!members?.length}><${DownloadIcon} /> Download</button>
-        </div>
+        ${tableErr && html`<div class="lt-error" style="margin-top:10px">Rank allowances couldn't load (${tableErr}). Reload to try again.</div>`}
       <//>
-      <${Card} class="is-flush">
-        <div style="padding:14px 14px 10px;display:flex;gap:8px">
-          <label class="lt-search" style="flex:1">
+      <${Card} class="is-flush lt-admin-main">
+        <div class="lt-listbar">
+          <label class="lt-search">
             <span class="sr-only">Search members</span>
             <${SearchIcon} />
-            <input class="lt-input" type="search" placeholder="Search members" value=${q}
+            <input ref=${searchRef} class="lt-input" type="search" placeholder="Search by name, number, rank or station" value=${q}
               onInput=${(e) => setQ(e.currentTarget.value)} autocomplete="off" />
+            ${!q && html`<kbd class="lt-kbd" aria-hidden="true">/</kbd>`}
           </label>
-          <button type="button" class="lt-icon-btn" aria-label="Reload" onClick=${() => { setMembers(null); reload(); }}><${RefreshIcon} /></button>
+          <button type="button" class="lt-icon-btn" aria-label="Reload" title="Reload" onClick=${() => { setMembers(null); reload(); }}><${RefreshIcon} /></button>
         </div>
         ${loadErr && html`<div class="lt-error" style="padding:0 18px 12px">${loadErr}</div>`}
+        ${list.length > 0 && html`<div class="lt-thead">
+          ${SORTS.map((s) => html`<button key=${s.key} type="button" class=${cx("lt-th", `is-${s.key}`, s.num && "is-num", sort.key === s.key && "is-on")}
+            onClick=${() => sortBy(s)} aria-label=${`Sort by ${s.label.toLowerCase()}`}
+            aria-pressed=${sort.key === s.key ? "true" : "false"}>
+            <span>${s.label}</span><${ChevronIcon} size=${11} dir=${sort.key === s.key && sort.dir < 0 ? "down" : "up"} />
+          </button>`)}
+        </div>`}
         ${members == null && !loadErr
-          ? html`<div aria-label="Loading members">${[0, 1, 2, 3].map(() => html`<div class="lt-skel"><i class="is-round" /><div style="flex:1;display:grid;gap:8px"><i style="width:55%" /><i style="width:35%" /></div></div>`)}</div>`
+          ? html`<div aria-label="Loading members">${[0, 1, 2, 3].map((i) => html`<div key=${i} class="lt-skel"><i class="is-round" /><div style="flex:1;display:grid;gap:8px"><i style="width:55%" /><i style="width:35%" /></div></div>`)}</div>`
           : list.length
             ? html`<div class="lt-list">
                 ${list.map((m, i) => html`<${AnimatedRow} key=${m.emp_no} index=${i}>
-                  <${MemberRow} m=${m} year=${year} onOpen=${() => setSheet({ emp: m.emp_no, tab: "leave" })} /><//>`)}
+                  <${MemberRow} m=${m} year=${year} onOpen=${() => openSheet(m.emp_no)} /><//>`)}
               </div>`
             : members && html`<div class="lt-empty" style="padding-bottom:22px">
-                ${q ? `No members match “${q}”.` : "No members yet. Add the first one above."}
+                ${q ? `No members match “${q}”.` : "No members yet. Add the first one with Add member."}
               </div>`}
+        ${members?.length > 0 && html`<div class="lt-list-foot">
+          ${q ? `${list.length} of ${plural(members.length, "member")}` : plural(members.length, "member")}
+          <span class="lt-legend"> · Days left in ${year}: S sick, D departmental</span>
+          <span> · Members see their record with their employment number; every change moves the date they see.</span>
+        </div>`}
       <//>
-      <p class="lt-hint" style="text-align:center;padding:0 12px 18px">
-        Members see their own record by typing their employment number. Every change you make updates the date they see.
-        Pills show days left for ${year}: S sick, D departmental, V vacation.
-      </p>
     </main>
     ${sheetMember && html`<${MemberSheet} key=${"sheet"} member=${sheetMember} initialYear=${year} initialTab=${sheet.tab}
-        leaving=${leaving} table=${table || {}}
-        onClose=${() => setSheet(null)}
+        jump=${jump} leaving=${leaving} table=${table || {}}
+        onClose=${() => { setSheet(null); setJump(null); }}
         onAddLeave=${(y) => setEntry({ emp: sheetMember.emp_no, entry: null, year: y })}
         onEditLeave=${(e) => setEntry({ emp: sheetMember.emp_no, entry: e, year: L.yearOf(e.start_date) })}
         onChanged=${(newEmp) => { const done = refreshOne(sheet.emp, newEmp); if (newEmp && newEmp !== sheet.emp) setSheet({ ...sheet, emp: newEmp }); return done; }}
@@ -488,7 +574,12 @@ function AdminView() {
     ${entry && html`<${EntryDialog} ...${entry}
         name=${(members || []).find((m) => m.emp_no === entry.emp)?.full_name}
         onClose=${() => setEntry(null)}
-        onSaved=${() => refreshOne(entry.emp)}
+        onSaved=${(row) => {
+          refreshOne(entry.emp);
+          // Leave saved into another year: show that year, so it doesn't seem to vanish.
+          const y = L.yearOf(row.start_date);
+          if (y !== entry.year) setJump({ year: y });
+        }}
         onDeleted=${(id) => {
           setLeaving((l) => [...l, id]);
           setTimeout(() => { refreshOne(entry.emp).then(() => setLeaving((l) => l.filter((x) => x !== id))); }, 240);
@@ -499,7 +590,7 @@ function AdminView() {
           <${MemberForm} onCancel=${close} onSaved=${async (emp) => {
             close();
             await refreshOne(emp);
-            setSheet({ emp, tab: "allowance" });
+            openSheet(emp, "allowance");
           }} />`}
       <//>`}
     ${rankDlg && html`<${RankAllowances} members=${members || []} table=${table || {}} onClose=${() => setRankDlg(false)}
@@ -511,19 +602,28 @@ function AdminView() {
 
 function MemberRow({ m, year, onOpen }) {
   const s = L.summarise(m, year);
+  const rank = L.rankLabel(m.rank);
+  const stale = !!m.updated_at && L.isStale(m.updated_at);
   const pill = (b) => {
     const k = L.KINDS[b.kind];
-    return html`<span key=${b.kind} class=${cx("lt-pill", k.cls, b.over && "is-over")}
-      title=${b.left == null ? `${k.short}: no allowance set` : `${k.short}: ${L.fmtDays(b.left)} left`}>
-      <small>${k.letter}</small>${b.left == null ? "–" : L.fmtNum(b.left)}</span>`;
+    const says = b.left == null ? `${k.short}: no allowance set` : b.over ? `${k.short}: ${L.fmtDays(-b.left)} over` : `${k.short}: ${L.fmtDays(b.left)} left`;
+    return html`<span key=${b.kind} class=${cx("lt-pill", k.cls, b.over && "is-over", b.left == null && "is-none")} title=${says}>
+      <small aria-hidden="true">${k.letter}</small><span aria-hidden="true">${b.left == null ? "–" : L.fmtNum(b.left)}</span>
+      <span class="sr-only">${says}</span></span>`;
   };
-  return html`<button type="button" class="lt-member" onClick=${onOpen} style=${m.active ? undefined : "opacity:0.55"}>
+  return html`<button type="button" class=${cx("lt-member", !m.active && "is-inactive")} onClick=${onOpen}>
     <span class="lt-avatar" aria-hidden="true">${L.initials(m.full_name)}</span>
     <span class="lt-member-main">
       <span class="lt-member-name">${m.full_name}</span>
-      <span class="lt-member-sub">${[m.emp_no, L.rankLabel(m.rank), m.station, !m.active && "Inactive"].filter(Boolean).join(" · ")}</span>
+      <span class="lt-member-sub is-phone">${[m.emp_no, rank, m.station, !m.active && "Inactive"].filter(Boolean).join(" · ")}</span>
+      <span class="lt-member-sub is-desk">${m.emp_no}${m.active ? "" : " · Inactive"}</span>
     </span>
+    <span class="lt-cell is-rank">${rank || "–"}</span>
+    <span class="lt-cell is-station">${m.station || "–"}</span>
     <span class="lt-pills">${s.kinds.map(pill)}</span>
+    <span class=${cx("lt-cell is-updated", stale && "is-stale")} title=${m.updated_at ? `Updated ${L.fmtStamp(m.updated_at)}` : ""}>
+      ${m.updated_at ? cap(L.fmtAgo(m.updated_at)) : "–"}
+    </span>
   </button>`;
 }
 
@@ -532,6 +632,10 @@ function SignIn() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const emailRef = useRef(null);
+  useEffect(() => {
+    if (finePointer()) emailRef.current?.focus({ preventScroll: true });
+  }, []);
   const submit = async (e) => {
     e.preventDefault();
     if (!email.trim() || !password) return setError("Enter your email and password.");
@@ -544,19 +648,19 @@ function SignIn() {
       setBusy(false);
     }
   };
-  return html`<main class="lt-page lt-view">
+  return html`<main class="lt-page lt-view is-lookup">
     <${DemoBanner} admin />
     <${Card} class="lt-hero">
-      <div class="lt-hero-crest" style="width:72px;height:72px">
+      <div class="lt-hero-crest is-sm">
         <span class="lt-hero-glow" aria-hidden="true" />
         <img src=${CREST} alt="" width="72" height="72" />
       </div>
       <div class="lt-unit">Leave officer</div>
-      <h2>Sign in</h2>
-      <p>Sign in to add members and keep their sick, departmental and vacation leave up to date.</p>
+      <h1 class="lt-hero-title">Sign in</h1>
+      <p>Sign in to add members and keep their sick and departmental leave up to date.</p>
       <form onSubmit=${submit} novalidate style="text-align:left">
         <${Field} label="Email">
-          <input class="lt-input" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.currentTarget.value)} />
+          <input ref=${emailRef} class="lt-input" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.currentTarget.value)} />
         <//>
         <${Field} label="Password">
           <input class="lt-input" type="password" autocomplete="current-password" value=${password} onInput=${(e) => setPassword(e.currentTarget.value)} />
@@ -565,12 +669,12 @@ function SignIn() {
         <button type="submit" class="lt-btn is-accent is-lg is-block" disabled=${busy}>${busy ? html`<${Spinner} /> Signing in…` : "Sign in"}</button>
       </form>
     <//>
-    <div style="text-align:center;padding-bottom:18px"><a class="lt-btn" href="#"><${ArrowLeftIcon} /> Back to leave lookup</a></div>
+    <div class="lt-center"><a class="lt-btn" href="#"><${ArrowLeftIcon} /> Back to leave lookup</a></div>
   </main>`;
 }
 
 function NotAdmin({ user, error }) {
-  return html`<main class="lt-page lt-view">
+  return html`<main class="lt-page lt-view is-lookup">
     <${Card}>
       <${SectionHead} title="This account can't make changes" subtitle=${`Signed in as ${user.email}`} />
       <p class="lt-muted" style="font-size:14px;line-height:1.5;margin:0 0 14px">
@@ -582,16 +686,18 @@ function NotAdmin({ user, error }) {
 }
 
 /* ------------------------------------------------- one member's sheet */
-function MemberSheet({ member, table, initialYear, initialTab, leaving, onClose, onAddLeave, onEditLeave, onChanged, onDeleted }) {
+function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, onClose, onAddLeave, onEditLeave, onChanged, onDeleted }) {
   const [tab, setTab] = useState(initialTab || "leave");
   const [year, setYear] = useState(initialYear);
   // Set when the officer saves a new rank (a promotion): the Allowance tab
   // then offers the new rank's allowance.
   const [promoted, setPromoted] = useState(false);
-  const years = useMemo(() => {
-    const ys = new Set([...L.yearsFor(member), L.currentYear() + 1]);
-    return [...ys].sort((a, b) => b - a).slice(0, 4);
-  }, [member]);
+  useEffect(() => {
+    if (!jump) return;
+    setYear(jump.year);
+    setTab("leave");
+  }, [jump]);
+  const years = useMemo(() => yearChoices([...L.yearsFor(member), L.currentYear() + 1], year), [member, year]);
   const sum = L.summarise(member, year);
   const rankAllowance = table[L.findRank(member.rank)?.id] || null;
   const joined = L.joinYear(member.emp_no);
@@ -600,7 +706,7 @@ function MemberSheet({ member, table, initialYear, initialTab, leaving, onClose,
     ${(close) => html`
       <${ModalHead} onClose=${close}>
         <div class="lt-person">
-          <span class="lt-avatar" style="width:44px;height:44px;font-size:15px">${L.initials(member.full_name)}</span>
+          <span class="lt-avatar is-md" aria-hidden="true">${L.initials(member.full_name)}</span>
           <div style="min-width:0">
             <div class="lt-modal-title">${member.full_name}</div>
             <div class="lt-meta">${meta}</div>
@@ -612,14 +718,12 @@ function MemberSheet({ member, table, initialYear, initialTab, leaving, onClose,
         <${SegToggle} full label="Section" value=${tab} onChange=${setTab}
           options=${[{ v: "leave", l: "Leave" }, { v: "allowance", l: "Allowance" }, { v: "details", l: "Details" }]} />
       </div>
-      ${tab !== "details" && html`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
+      ${tab !== "details" && html`<div class="lt-inline">
         <span class="label">Year</span>
         <${SegToggle} small label="Year" value=${year} onChange=${setYear} options=${years.map((y) => ({ v: y, l: String(y) }))} />
       </div>`}
       ${tab === "leave" && html`<div key=${"l" + year} class="lt-swap">
-        <div class="lt-balances">
-          ${sum.kinds.map((b) => html`<${BalanceTile} key=${b.kind} compact b=${b} year=${year} />`)}
-        </div>
+        <${Balances} sum=${sum} year=${year} compact />
         <button type="button" class="lt-btn is-accent is-block" style="margin:14px 0 4px" onClick=${() => onAddLeave(year)}>
           <${PlusIcon} /> Add leave
         </button>
@@ -646,18 +750,12 @@ function MemberSheet({ member, table, initialYear, initialTab, leaving, onClose,
   <//>`;
 }
 
-function numOrNull(s) {
-  const t = String(s).trim();
-  if (t === "") return null;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : NaN;
-}
 /* Typed allowance boxes ({ sick: "10", … }) → days per kind, null where a
    box is empty, or an error message. */
 function readAllowances(typed) {
   const vals = {};
   for (const k of KIND_LIST) {
-    const v = numOrNull(typed[k.key] ?? "");
+    const v = numOrNull(typed[k.key]);
     if (v != null && (!(v >= 0) || v > 366)) return { error: `${k.short}: enter days from 0 to 366.` };
     if (v != null && L.roundHalf(v) !== v) return { error: `${k.short}: use whole or half days.` };
     vals[k.key] = v;
@@ -665,14 +763,13 @@ function readAllowances(typed) {
   return { vals };
 }
 const typedFrom = (ent) => Object.fromEntries(KIND_LIST.map((k) => [k.key, ent?.[k.col] == null ? "" : String(ent[k.col])]));
-/* "S 10 · D 20 · V 15", with – for a kind not set. */
+/* "S 10 · D 20", with – for a kind not set. */
 const allowanceText = (ent) => KIND_LIST.map((k) => `${k.letter} ${ent?.[k.col] == null ? "–" : L.fmtNum(ent[k.col])}`).join(" · ");
 
 function AllowanceBoxes({ typed, setTyped }) {
-  return html`<div class="lt-row3">
+  return html`<div class="lt-row2">
     ${KIND_LIST.map((k) => html`<${Field} key=${k.key} label=${k.short}>
-      <input class="lt-input mono" type="number" inputmode="decimal" min="0" step="0.5" value=${typed[k.key]} placeholder="–"
-        aria-label=${`${k.label} (days)`}
+      <${DaysInput} value=${typed[k.key]} placeholder="–" aria-label=${`${k.label} (days)`}
         onInput=${(e) => { const v = e.currentTarget.value; setTyped((t) => ({ ...t, [k.key]: v })); }} />
     <//>`)}
   </div>`;
@@ -737,7 +834,15 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
   }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const set = (k) => (e) => setF({ ...f, [k]: e.currentTarget.type === "checkbox" ? e.currentTarget.checked : e.currentTarget.value });
+  const set = (k) => (e) => {
+    const v = e.currentTarget.value;
+    setF((p) => ({ ...p, [k]: v }));
+  };
+  const changingNo = member && L.normaliseEmpNo(f.emp_no) !== member.emp_no;
+  // Ranks only change by promotion, and only the officer can change them.
+  const promoting = !!(member && f.rank && f.rank !== L.rankLabel(member.rank));
+  // A rank from before the list (or not on it) stays choosable.
+  const offList = member?.rank && !L.findRank(member.rank) ? L.rankLabel(member.rank) : "";
   const save = async (e) => {
     e.preventDefault();
     if (!L.isValidEmpNo(f.emp_no)) return setError("Enter the 5 digits after JFB: the year they joined (2 digits), then their number (e.g. 14027).");
@@ -770,11 +875,6 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
       setError(err.message);
     }
   };
-  const changingNo = member && L.normaliseEmpNo(f.emp_no) !== member.emp_no;
-  // Ranks only change by promotion, and only the officer can change them.
-  const promoting = !!(member && f.rank && f.rank !== L.rankLabel(member.rank));
-  // A rank from before the list (or not on it) stays choosable.
-  const offList = member?.rank && !L.findRank(member.rank) ? L.rankLabel(member.rank) : "";
   const joined = L.joinYear(f.emp_no);
   const noHint = changingNo
     ? `Their leave moves to ${L.normaliseEmpNo(f.emp_no) || "the new number"}. They'll need it to check their record.`
@@ -798,9 +898,9 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
       <//>
       <${Field} label="Station"><input class="lt-input" value=${f.station} onInput=${set("station")} placeholder="e.g. Port Antonio" maxlength="60" /><//>
     </div>
-    ${member && html`<${Switch} label="Active (can look up their record)" checked=${f.active} onChange=${(v) => setF({ ...f, active: v })} />`}
+    ${member && html`<${Switch} label="Active (can look up their record)" checked=${f.active} onChange=${(v) => setF((p) => ({ ...p, active: v }))} />`}
     ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
-    <div style="display:flex;gap:8px">
+    <div class="lt-btnrow">
       ${onCancel && html`<button type="button" class="lt-btn" style="flex:1" onClick=${onCancel}>Cancel</button>`}
       <button type="submit" class="lt-btn is-primary" style="flex:2" disabled=${busy}>
         ${busy ? html`<${Spinner} /> Saving…` : member ? "Save details" : "Add member"}
@@ -836,7 +936,7 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
     ${(close) => {
       const save = async (e) => {
         e.preventDefault();
-        const row = { ...f, days: Number(f.days) };
+        const row = { ...f, days: numOrNull(f.days) ?? 0 };
         const msg = L.checkEntry(row);
         if (msg) return setError(msg);
         setBusy(true);
@@ -844,7 +944,7 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
         try {
           await api.saveEntry(emp, row);
           showToast(entry ? "Leave updated" : "Leave added");
-          onSaved();
+          onSaved(row);
           close();
         } catch (err) {
           setError(err.message);
@@ -852,7 +952,7 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
         }
       };
       const remove = async () => {
-        const ok = await askConfirm({ title: "Delete this leave?", body: `${L.KINDS[entry.kind].label}, ${L.fmtRange(entry.start_date, entry.end_date, true)}.`, confirmLabel: "Delete", danger: true });
+        const ok = await askConfirm({ title: "Delete this leave?", body: `${L.KINDS[entry.kind]?.label || "Leave"}, ${L.fmtRange(entry.start_date, entry.end_date, true)}.`, confirmLabel: "Delete", danger: true });
         if (!ok) return;
         try {
           await api.deleteEntry(emp, entry.id);
@@ -867,7 +967,7 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
         <${ModalHead} title=${entry ? "Edit leave" : "Add leave"} sub=${name} onClose=${close} />
         <form onSubmit=${save} novalidate>
           <div style="margin-bottom:14px">
-            <${SegToggle} full label="Kind of leave" value=${f.kind} onChange=${(v) => setF({ ...f, kind: v })}
+            <${SegToggle} full label="Kind of leave" value=${f.kind} onChange=${(v) => setF((p) => ({ ...p, kind: v }))}
               options=${KIND_LIST.map((k) => ({ v: k.key, l: k.short }))} />
           </div>
           <div class="lt-row2">
@@ -875,20 +975,19 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
             <${Field} label="Last day"><input class="lt-input" type="date" value=${f.end_date} min=${f.start_date} onInput=${setDate("end_date")} /><//>
           </div>
           <${Field} label="Days counted" hint=${manualDays
-              ? html`Typed by hand. <button type="button" class="lt-link" onClick=${() => { setManualDays(false); setF({ ...f, days: String(calDays || "") }); }}>Use ${calDays} calendar ${daysWord(calDays)}</button>`
+              ? html`Typed by hand. <button type="button" class="lt-link" onClick=${() => { setManualDays(false); setF((p) => ({ ...p, days: String(calDays || "") })); }}>Use ${calDays} calendar ${daysWord(calDays)}</button>`
               : "Worked out from the dates. Change it for half days or days that don't count."}>
-            <input class="lt-input mono" type="number" inputmode="decimal" min="0.5" step="0.5" value=${f.days}
-              onInput=${(e) => { setManualDays(true); setF({ ...f, days: e.currentTarget.value }); }} />
+            <${DaysInput} value=${f.days} onInput=${(e) => { const v = e.currentTarget.value; setManualDays(true); setF((p) => ({ ...p, days: v })); }} />
           <//>
           <${Collapse} open=${f.kind === "sick"}>
-            <${Switch} label="Medical certificate received" checked=${f.certified} onChange=${(v) => setF({ ...f, certified: v })} />
+            <${Switch} label="Medical certificate received" checked=${f.certified} onChange=${(v) => setF((p) => ({ ...p, certified: v }))} />
           <//>
           <${Field} label="Note (optional)" hint="Shown to the member on their record.">
-            <textarea class="lt-input" maxlength="500" value=${f.note} onInput=${(e) => setF({ ...f, note: e.currentTarget.value })} />
+            <textarea class="lt-input" maxlength="500" value=${f.note} onInput=${(e) => { const v = e.currentTarget.value; setF((p) => ({ ...p, note: v })); }} />
           <//>
           ${error && html`<div class="lt-error" role="alert">${error}</div>`}
           <div class="lt-sheet-actions">
-            ${entry && html`<button type="button" class="lt-icon-btn" style="color:var(--holiday)" aria-label="Delete this leave" onClick=${remove}><${TrashIcon} /></button>`}
+            ${entry && html`<button type="button" class="lt-icon-btn is-danger" aria-label="Delete this leave" title="Delete this leave" onClick=${remove}><${TrashIcon} /></button>`}
             <button type="button" class="lt-btn" style="flex:1" onClick=${close}>Cancel</button>
             <button type="submit" class="lt-btn is-primary" style="flex:1.4" disabled=${busy}>${busy ? html`<${Spinner} /> Saving…` : "Save"}</button>
           </div>
@@ -909,7 +1008,7 @@ function RankAllowances({ members, table, onClose, onSaved }) {
   const [year, setYear] = useState(cy);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const plural = (n) => `${n} ${n === 1 ? "member" : "members"}`;
+  const members_ = (n) => plural(n, "member");
   const people = (rows) => new Set(rows.map((r) => r.emp_no)).size;
 
   const next = {};
@@ -948,7 +1047,7 @@ function RankAllowances({ members, table, onClose, onSaved }) {
     try {
       await api.saveRankAllowances(next, follow.rows);
       const n = people(follow.rows);
-      showToast(n ? `Saved. ${plural(n)} moved to the new figures` : "Rank allowances saved");
+      showToast(n ? `Saved. ${members_(n)} moved to the new figures` : "Rank allowances saved");
       onSaved(next, n > 0);
     } catch (err) {
       setError(err.message);
@@ -961,7 +1060,7 @@ function RankAllowances({ members, table, onClose, onSaved }) {
     setError("");
     try {
       await api.bulkAllowance(fill.rows);
-      showToast(`${year} allowance given to ${plural(fill.rows.length)}`);
+      showToast(`${year} allowance given to ${members_(fill.rows.length)}`);
       onSaved(table, true);
     } catch (err) {
       setError(err.message);
@@ -975,19 +1074,19 @@ function RankAllowances({ members, table, onClose, onSaved }) {
     ${(close) => html`
       <${ModalHead} title="Rank allowances" sub="Days a year for each rank. New members and promotions are offered these." onClose=${close} />
       <form onSubmit=${save} novalidate>
-        <div class="lt-ranktable">
+        <div class="lt-ranktable" style=${{ "--n": KIND_LIST.length }}>
           <span />
-          ${KIND_LIST.map((k) => html`<span key=${k.key} class="lt-ranktable-head">${k.tab}</span>`)}
+          ${KIND_LIST.map((k) => html`<span key=${k.key} class="lt-ranktable-head">${k.short}</span>`)}
           ${L.RANKS.map((r) => html`
-            <span key=${r.id} class="lt-ranktable-rank" title=${r.name}>${r.abbr}<small>${plural(count(r))}</small></span>
-            ${KIND_LIST.map((k) => html`<input key=${r.id + k.key} class="lt-input mono" type="number" inputmode="decimal" min="0" step="0.5"
-              placeholder="–" value=${typed[r.id][k.key]} onInput=${setBox(r.id, k.key)} aria-label=${`${r.name}, ${k.label} (days)`} />`)}`)}
+            <span key=${r.id} class="lt-ranktable-rank" title=${r.name}>${r.abbr}<small>${members_(count(r))}</small></span>
+            ${KIND_LIST.map((k) => html`<${DaysInput} key=${r.id + k.key} placeholder="–" value=${typed[r.id][k.key]}
+              onInput=${setBox(r.id, k.key)} aria-label=${`${r.name}, ${k.label} (days)`} />`)}`)}
         </div>
         <div class="lt-hint" style="margin:8px 0 12px" role="status">
           ${!dirty
             ? "A box left empty means no allowance of that kind for the rank."
             : moved || follow.kept.length
-              ? `Saving moves ${plural(moved)} on the old figures to the new ones, from ${cy} on.${follow.kept.length ? ` ${plural(follow.kept.length)} with their own figures ${follow.kept.length === 1 ? "keeps" : "keep"} them.` : ""} Past years don't change.`
+              ? `Saving moves ${members_(moved)} on the old figures to the new ones, from ${cy} on.${follow.kept.length ? ` ${members_(follow.kept.length)} with their own figures ${follow.kept.length === 1 ? "keeps" : "keep"} them.` : ""} Past years don't change.`
               : "Nobody is on the old figures, so no member's allowance changes. Use the button below to give them out."}
         </div>
         ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
@@ -996,19 +1095,19 @@ function RankAllowances({ members, table, onClose, onSaved }) {
         </button>
       </form>
       <hr class="lt-divider" />
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+      <div class="lt-inline">
         <span class="label">Give them out for</span>
-        <${SegToggle} small label="Year" value=${year} onChange=${setYear} options=${[cy, cy + 1].map((y) => ({ v: y, l: String(y) }))} />
+        <${SegToggle} small label="Year to give out" value=${year} onChange=${setYear} options=${[cy, cy + 1].map((y) => ({ v: y, l: String(y) }))} />
       </div>
       <p class="lt-hint" style="margin:0 0 12px">
         ${fill.rows.length
-          ? `${plural(fill.rows.length)} ${fill.rows.length === 1 ? "doesn't" : "don't"} have all of their ${year} allowance yet. Only what's missing is filled in, so days already entered are kept.`
+          ? `${members_(fill.rows.length)} ${fill.rows.length === 1 ? "doesn't" : "don't"} have all of their ${year} allowance yet. Only what's missing is filled in, so days already entered are kept.`
           : `Every active member with a rank allowance has their ${year} allowance.`}
-        ${fill.noRank.length > 0 && ` ${plural(fill.noRank.length)} with no rank on the list: set theirs one by one.`}
-        ${fill.noAllowance.length > 0 && ` ${plural(fill.noAllowance.length)} in ranks with no allowance set.`}
+        ${fill.noRank.length > 0 && ` ${members_(fill.noRank.length)} with no rank on the list: set theirs one by one.`}
+        ${fill.noAllowance.length > 0 && ` ${members_(fill.noAllowance.length)} in ranks with no allowance set.`}
       </p>
       <button type="button" class="lt-btn is-block" onClick=${fillIn} disabled=${!!busy || dirty || !fill.rows.length}>
-        ${busy === "fill" ? html`<${Spinner} /> Saving…` : dirty ? "Save the table first" : `Give ${plural(fill.rows.length)} their ${year} allowance`}
+        ${busy === "fill" ? html`<${Spinner} /> Saving…` : dirty ? "Save the table first" : `Give ${members_(fill.rows.length)} their ${year} allowance`}
       </button>
     `}
   <//>`;
@@ -1032,7 +1131,7 @@ function ImportDialog({ members, table, onClose, onDone }) {
     setError("");
     setText(await file.text());
   };
-  const plural = (n) => `${n} ${n === 1 ? "member" : "members"}`;
+  const members_ = (n) => plural(n, "member");
   // Only into an empty table, so a backup never overwrites newer figures.
   const restoreTable = !!(res?.rankAllowances && Object.keys(res.rankAllowances).length && table && !Object.keys(table).length);
   const canAdd = !!(res?.add.length || restoreTable);
@@ -1046,7 +1145,7 @@ function ImportDialog({ members, table, onClose, onDone }) {
         try {
           const n = res.add.length ? await api.importMembers(res.add) : 0;
           if (restoreTable) await api.saveRankAllowances(res.rankAllowances);
-          showToast(restoreTable ? `${plural(n)} added, and the rank allowances` : `${plural(n)} added`);
+          showToast(restoreTable ? `${members_(n)} added, and the rank allowances` : `${members_(n)} added`);
           onDone();
           close();
         } catch (err) {
@@ -1075,14 +1174,15 @@ function ImportDialog({ members, table, onClose, onDone }) {
             <div><b class="mono">${res.add.length}</b> to add${isBackup ? " (with their allowances and leave)" : ""}${restoreTable ? ", and the rank allowances" : ""}
               ${res.skipped > 0 && html` · <b class="mono">${res.skipped}</b> already here`}
               ${res.problems.length > 0 && html` · <b class="mono" style="color:var(--warn)">${res.problems.length}</b> ${res.problems.length === 1 ? "problem" : "problems"}`}</div>
-            ${res.problems.length > 0 && html`<ul>${res.problems.slice(0, 6).map((p) => html`<li>${p}</li>`)}
+            ${res.dropped > 0 && html`<div style="margin-top:4px">${plural(res.dropped, "vacation leave entry", "vacation leave entries")} left out: vacation leave isn't tracked any more.</div>`}
+            ${res.problems.length > 0 && html`<ul>${res.problems.slice(0, 6).map((p, i) => html`<li key=${i}>${p}</li>`)}
               ${res.problems.length > 6 && html`<li>…and ${res.problems.length - 6} more.</li>`}</ul>`}
           </div>`}
           ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
-          <div style="display:flex;gap:8px">
+          <div class="lt-btnrow">
             <button type="button" class="lt-btn" style="flex:1" onClick=${close}>Cancel</button>
             <button type="submit" class="lt-btn is-primary" style="flex:1.4" disabled=${busy || !canAdd}>
-              ${busy ? html`<${Spinner} /> Adding…` : res?.add.length ? `Add ${plural(res.add.length)}` : restoreTable ? "Restore rank allowances" : "Add"}
+              ${busy ? html`<${Spinner} /> Adding…` : res?.add.length ? `Add ${members_(res.add.length)}` : restoreTable ? "Restore rank allowances" : "Add"}
             </button>
           </div>
         </form>`;
@@ -1112,7 +1212,7 @@ function DownloadDialog({ members, table, onClose }) {
   };
   return html`<${Modal} label="Download" maxWidth=${440} onClose=${onClose}>
     ${(close) => html`
-      <${ModalHead} title="Download" sub=${`All ${members.length} members, as they are now.`} onClose=${close} />
+      <${ModalHead} title="Download" sub=${`All ${plural(members.length, "member")}, as they are now.`} onClose=${close} />
       <button type="button" class="lt-btn is-primary is-block" onClick=${backup}><${DownloadIcon} /> Backup of everything</button>
       <p class="lt-hint" style="margin:6px 2px 16px">
         Members, allowances, leave and the rank allowances in one file. Keep it somewhere safe (Files, iCloud Drive).
@@ -1130,21 +1230,29 @@ function App() {
   const route = useRoute();
   const [pref, setPref] = useTheme();
   const [record, setRecord] = useState(null);
+  // #me with no record in memory (a reload, a bookmark): back to the lookup,
+  // without leaving an extra step in the browser's history.
+  useEffect(() => {
+    if (route === "me" && !record) location.replace("#");
+  }, [route, record]);
   const showRecord = (rec) => {
     setRecord(rec);
-    if (location.hash !== "#me") location.hash = "me";
-    else window.scrollTo(0, 0);
+    if (location.hash === "#me") return window.scrollTo(0, 0);
+    location.hash = "me";
+    // Mark the step this app added, so "Check another number" can step back
+    // through it rather than out of the site.
+    history.replaceState({ lt: "me" }, "");
   };
   const back = () => {
-    if (history.length > 1 && location.hash === "#me") history.back();
-    else location.hash = "";
+    if (history.state?.lt === "me") history.back();
+    else location.replace("#");
   };
   let view;
   if (route === "admin") view = html`<${AdminView} key="admin" />`;
   else if (route === "me" && record) view = html`<${RecordView} key=${"rec" + record.emp_no} record=${record} onBack=${back} onUpdate=${setRecord} />`;
   else view = html`<${LookupView} key="lookup" onFound=${showRecord} />`;
   return html`
-    <${Header} route=${route} />
+    <${Header} route=${route === "me" && !record ? "" : route} />
     ${view}
     <${Footer} pref=${pref} setPref=${setPref} />
     <${ToastHost} />

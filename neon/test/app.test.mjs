@@ -80,15 +80,16 @@ try {
 
     ok((await api.saveMember(null, { emp_no: "14027", ...ff })) === "JFB14027", "add member (JFB added to digits)");
     await fails(api.saveMember(null, { emp_no: "JFB14027", ...ff }), /already in use/, "same number twice is refused");
-    await api.saveAllowance("JFB14027", 2026, { sick_days: 10, dept_days: 20, vac_days: 15 });
-    await api.saveAllowance("JFB14027", 2025, { sick_days: 10, dept_days: null, vac_days: null });
-    await api.saveEntry("JFB14027", { kind: "vacation", start_date: "2026-08-03", end_date: "2026-08-07", days: 5, certified: true, note: " Approved " });
+    await api.saveAllowance("JFB14027", 2026, { sick_days: 10, dept_days: 20 });
+    await api.saveAllowance("JFB14027", 2025, { sick_days: 10, dept_days: null });
+    await fails(api.saveEntry("JFB14027", { kind: "vacation", start_date: "2026-08-03", end_date: "2026-08-07", days: 5 }), /sick or departmental/, "vacation leave is refused");
+    await api.saveEntry("JFB14027", { kind: "departmental", start_date: "2026-08-03", end_date: "2026-08-07", days: 5, certified: true, note: " Approved " });
     await api.saveEntry("JFB14027", { kind: "sick", start_date: "2026-03-05", end_date: "2026-03-06", days: 2, certified: true, note: "" });
     let m = await api.getMember("JFB14027");
     const t0 = m.updated_at;
     ok(m.entries.length === 2 && m.entitlements.length === 2, "allowances and leave saved");
-    const vac = m.entries.find((e) => e.kind === "vacation");
-    ok(vac.certified === false && vac.note === "Approved", "medical cert only kept for sick leave; note trimmed");
+    const dept = m.entries.find((e) => e.kind === "departmental");
+    ok(dept.certified === false && dept.note === "Approved", "medical cert only kept for sick leave; note trimmed");
     ok(m.entitlements.find((e) => e.year === 2025).dept_days === null, "unset allowance stays unset");
     const sick = m.entries.find((e) => e.kind === "sick");
     await new Promise((r) => setTimeout(r, 20));
@@ -99,7 +100,7 @@ try {
     m = await api.getMember("JFB14027");
     ok(m.entries.length === 1 && m.updated_at > t0, 'delete leave moves "updated"');
     const s = L.summarise(m, 2026);
-    ok(s.vacation.left === 10 && s.sick.taken === 0, "balances: 10 vacation days left");
+    ok(s.departmental.left === 15 && s.sick.taken === 0 && s.kinds.length === 2, "balances: 15 departmental days left");
 
     ok((await api.importMembers([
       { emp_no: "JFB18007", full_name: "Damion Campbell", rank: "firefighter", station: "Buff Bay", active: true },
@@ -110,21 +111,21 @@ try {
     ok(all.length === 3 && all[0].full_name === "Andre Clarke", "list members, A–Z");
 
     ok(Object.keys(await api.getRankAllowances()).length === 0, "no rank allowances yet");
-    const table = { ffr: { sick_days: null, dept_days: null, vac_days: 18 } };
+    const table = { ffr: { sick_days: null, dept_days: 18 } };
     await api.saveRankAllowances(table);
     ok(L.sameAllowance((await api.getRankAllowances()).ffr, table.ffr), "rank allowances saved");
     const fill = L.fillRows(all.filter((x) => x.active), await api.getRankAllowances(), 2026);
     ok(fill.rows.length === 1 && fill.rows[0].emp_no === "JFB18007" && fill.noAllowance.length === 1,
-      'give out by rank: only the F/Fr. without vacation ("firefighter" counts); no Sgt. allowance yet');
+      'give out by rank: only the F/Fr. without departmental ("firefighter" counts); no Sgt. allowance yet');
     await api.bulkAllowance(fill.rows);
-    ok((await api.getMember("JFB18007")).entitlements[0].vac_days === 18, "bulk allowance saved");
-    ok((await api.getMember("JFB14027")).entitlements.find((e) => e.year === 2026).vac_days === 15, "others' allowance kept");
-    const raised = { ffr: { sick_days: null, dept_days: null, vac_days: 20 } };
+    ok((await api.getMember("JFB18007")).entitlements[0].dept_days === 18, "bulk allowance saved");
+    ok((await api.getMember("JFB14027")).entitlements.find((e) => e.year === 2026).dept_days === 20, "others' allowance kept");
+    const raised = { ffr: { sick_days: null, dept_days: 22 } };
     const fo = L.followRows((await api.listMembers()).filter((x) => x.active), "ffr", table.ffr, raised.ffr, 2026);
     ok(fo.rows.length === 1 && fo.rows[0].emp_no === "JFB18007" && fo.kept.length === 1, "raising F/Fr.: the one on the old figures follows, the other keeps theirs");
     await api.saveRankAllowances(raised, fo.rows);
-    ok((await api.getMember("JFB18007")).entitlements[0].vac_days === 20 && (await api.getRankAllowances()).ffr.vac_days === 20, "table and followers saved together");
-    ok((await api.getMember("JFB14027")).entitlements.find((e) => e.year === 2026).vac_days === 15, "own figures untouched");
+    ok((await api.getMember("JFB18007")).entitlements[0].dept_days === 22 && (await api.getRankAllowances()).ffr.dept_days === 22, "table and followers saved together");
+    ok((await api.getMember("JFB14027")).entitlements.find((e) => e.year === 2026).dept_days === 20, "own figures untouched");
 
     ok((await api.saveMember("JFB09115", { emp_no: "09116", full_name: "Andre Clarke", rank: "Sgt.", station: "Buff Bay", active: true })) === "JFB09116", "renumber");
     ok((await api.getMember("JFB09115")) === null && (await api.getMember("JFB09116")).station === "Buff Bay", "record moved to the new number");
@@ -135,12 +136,12 @@ try {
     await api.deleteMember("JFB14027");
     ok((await api.getMember("JFB14027")) === null, "delete member");
     const res = L.membersFromBackup(backup, (await api.listMembers()).map((x) => x.emp_no));
-    ok(res.add.length === 1 && res.skipped === 2 && !res.problems.length && res.rankAllowances.ffr.vac_days === 20, "backup: one member to restore, and the rank allowances");
+    ok(res.add.length === 1 && res.skipped === 2 && !res.problems.length && res.rankAllowances.ffr.dept_days === 22, "backup: one member to restore, and the rank allowances");
     await api.importMembers(res.add);
     m = await api.getMember("JFB14027");
-    ok(m.entries.length === 1 && m.entries[0].kind === "vacation" && m.entitlements.length === 2, "restored with leave and allowances");
+    ok(m.entries.length === 1 && m.entries[0].kind === "departmental" && m.entitlements.length === 2, "restored with leave and allowances");
     // For the promotion check below: a Sgt. allowance.
-    await api.saveRankAllowances({ ...raised, sgt: { sick_days: 12, dept_days: 20, vac_days: 21 } });
+    await api.saveRankAllowances({ ...raised, sgt: { sick_days: 12, dept_days: 24 } });
 
     await api.signOut();
     ok((await api.getUser()) === null, "signed out");
@@ -148,7 +149,7 @@ try {
     ok(rec?.full_name === "Kerry-Ann Brown" && rec.entries.length === 1 && rec.updated_at, "public: look up an active member");
     ok((await api.lookup("18007")) === null, 'public: inactive member is "no record"');
     ok((await api.lookup("99999")) === null && (await api.lookup("123")) === null, "public: unknown and malformed numbers");
-    await fails(api.saveAllowance("JFB14027", 2026, { sick_days: 99, dept_days: 99, vac_days: 99 }), /Sign in again/, "public: writes refused");
+    await fails(api.saveAllowance("JFB14027", 2026, { sick_days: 99, dept_days: 99 }), /Sign in again/, "public: writes refused");
     await fails(api.listMembers(), /Sign in again/, "public: listing refused");
     await fails(api.getRankAllowances(), /Sign in again/, "public: rank allowances refused");
 
@@ -181,6 +182,15 @@ try {
   await pg2.fill("#emp", "18007"); await pg2.click("button[type=submit]"); await pg2.waitForSelector("#emp-error");
   if (!/No record found for JFB18007/.test(await pg2.textContent("#emp-error"))) throw new Error("UI: inactive member was shown");
   console.log("✓ UI: inactive member is not found");
+  // Back from a record never leaves the site, even when it was opened at #me.
+  await pg2.goto("about:blank");
+  await pg2.goto(`http://localhost:${SITE}/#me`); await pg2.waitForSelector("#emp");
+  if (new URL(pg2.url()).hash === "#me") throw new Error("UI: #me with no record stayed at #me");
+  await pg2.fill("#emp", "14027"); await pg2.click("button[type=submit]"); await pg2.waitForSelector(".lt-balances");
+  await pg2.getByRole("button", { name: "Check another number" }).click(); await pg2.waitForSelector("#emp");
+  if (!pg2.url().startsWith(`http://localhost:${SITE}/`)) throw new Error("UI: back left the site: " + pg2.url());
+  if (await pg2.locator(".lt-balance").count() !== 0) throw new Error("UI: back did not return to the lookup");
+  console.log("✓ UI: back from a record returns to the lookup, never out of the site");
   await pg2.goto(`http://localhost:${SITE}/#admin`);
   await pg2.fill("input[type=email]", "officer@example.com"); await pg2.fill("input[type=password]", "secret123");
   await pg2.click("button[type=submit]"); await pg2.waitForSelector(".lt-member"); await pg2.waitForTimeout(800);
@@ -194,8 +204,8 @@ try {
   // UI: promoting someone takes the officer to the new rank's allowance.
   const cy = await pg2.evaluate(async () => (await import("/logic.js")).currentYear());
   const days = async (emp) => {
-    const [r] = await q("select sick_days, dept_days, vac_days from entitlements where emp_no = $1 and year = $2", [emp, cy]);
-    return r ? `${r.sick_days}/${r.dept_days}/${r.vac_days}` : "none";
+    const [r] = await q("select sick_days, dept_days from entitlements where emp_no = $1 and year = $2", [emp, cy]);
+    return r ? `${r.sick_days}/${r.dept_days}` : "none";
   };
   await pg2.getByText("Kerry-Ann Brown", { exact: true }).click();
   const sheet = pg2.locator("[aria-modal=true]");
@@ -208,14 +218,14 @@ try {
   if (await sheet.getByRole("radio", { name: String(cy) }).getAttribute("aria-checked") !== "true") throw new Error("UI: promotion did not pick this year");
   const chip = sheet.locator(".lt-chip-btn");
   const chipText = (await chip.textContent()).replace(/\s+/g, " ");
-  if (!chipText.includes("Use the Sgt. allowance: S 12 · D 20 · V 21")) throw new Error("UI promotion chip: " + chipText);
+  if (!chipText.includes("Use the Sgt. allowance: S 12 · D 24")) throw new Error("UI promotion chip: " + chipText);
   await pg2.waitForTimeout(500);
   if (out) await pg2.screenshot({ path: `${out}/E3-promotion.png` });
   await chip.click();
   await sheet.getByRole("button", { name: `Save ${cy} allowance` }).click();
   await sheet.locator(".lt-promo").waitFor({ state: "detached" });
   const [kab] = await q("select rank from members where emp_no = 'JFB14027'");
-  if (kab.rank !== "Sgt." || (await days("JFB14027")) !== "12/20/21") throw new Error("UI promotion saved: " + kab.rank + " " + (await days("JFB14027")));
+  if (kab.rank !== "Sgt." || (await days("JFB14027")) !== "12/24") throw new Error("UI promotion saved: " + kab.rank + " " + (await days("JFB14027")));
   console.log("✓ UI: a promotion offers the new rank's allowance, and saves it");
   await sheet.getByRole("button", { name: "Close" }).first().click();
   await sheet.waitFor({ state: "detached" });
@@ -223,18 +233,55 @@ try {
   // UI: Rank allowances. Raising Sgt. moves the Sgt. on the old figures; then give out this year.
   await pg2.getByRole("button", { name: "Rank allowances" }).click();
   const dlg = pg2.locator("[aria-modal=true]");
-  const vacBox = (rank) => dlg.getByLabel(`${rank}, Vacation leave (days)`);
-  if (await vacBox("Firefighter").inputValue() !== "20" || await vacBox("Sergeant").inputValue() !== "21") throw new Error("UI rank table did not load");
-  await vacBox("Sergeant").fill("22");
+  const deptBox = (rank) => dlg.getByLabel(`${rank}, Departmental leave (days)`);
+  if (await deptBox("Firefighter").inputValue() !== "22" || await deptBox("Sergeant").inputValue() !== "24") throw new Error("UI rank table did not load");
+  if (await dlg.getByLabel(/Vacation/).count()) throw new Error("UI: a vacation box is still in the rank table");
+  await deptBox("Sergeant").fill("26");
   await dlg.getByText("Saving moves 1 member on the old figures to the new ones").waitFor();
   if (out) { await pg2.waitForTimeout(700); await pg2.screenshot({ path: `${out}/E4-rank-allowances.png` }); }
   await dlg.getByRole("button", { name: "Save rank allowances" }).click();
   await dlg.getByRole("button", { name: `Give 1 member their ${cy} allowance` }).click();
   await dlg.getByText(`Every active member with a rank allowance has their ${cy} allowance.`).waitFor();
-  const [sgt] = await q("select sick_days, dept_days, vac_days from rank_allowances where rank_id = 'sgt'");
-  const got = [`${sgt.sick_days}/${sgt.dept_days}/${sgt.vac_days}`, await days("JFB14027"), await days("JFB09116")];
-  if (got.join() !== "12/20/22,12/20/22,12/20/22") throw new Error("UI rank allowances saved: " + got);
+  const [sgt] = await q("select sick_days, dept_days from rank_allowances where rank_id = 'sgt'");
+  const got = [`${sgt.sick_days}/${sgt.dept_days}`, await days("JFB14027"), await days("JFB09116")];
+  if (got.join() !== "12/26,12/26,12/26") throw new Error("UI rank allowances saved: " + got);
   console.log("✓ UI: changing a rank allowance moves those on it, and gives it out for the year");
+  await dlg.getByRole("button", { name: "Close" }).click(); await dlg.waitFor({ state: "detached" });
+
+  // On a computer: the officer's list is a table that sorts, and a member opens in a side panel.
+  const desk = await (await b.newContext({ viewport: { width: 1366, height: 800 }, colorScheme: "light" })).newPage();
+  desk.on("pageerror", (e) => errs.push(String(e)));
+  await desk.route(/fonts\.(googleapis|gstatic)/, (r) => r.abort());
+  await desk.goto(`http://localhost:${SITE}/#admin`);
+  await desk.fill("input[type=email]", "officer@example.com"); await desk.fill("input[type=password]", "secret123");
+  await desk.click("button[type=submit]"); await desk.waitForSelector(".lt-member"); await desk.waitForTimeout(900);
+  if (!(await desk.locator(".lt-thead").isVisible())) throw new Error("UI desktop: no table head");
+  const order = () => desk.$$eval(".lt-member-name", (els) => els.map((e) => e.textContent).join());
+  await desk.getByRole("button", { name: "Sort by updated" }).click();
+  await desk.getByRole("button", { name: "Sort by rank" }).click();
+  if ((await order()) !== "Damion Campbell,Andre Clarke,Kerry-Ann Brown") throw new Error("UI desktop sort by rank: " + (await order()));
+  await desk.getByRole("button", { name: "Sort by rank" }).click();
+  if ((await order()) !== "Andre Clarke,Kerry-Ann Brown,Damion Campbell") throw new Error("UI desktop sort by rank, reversed: " + (await order()));
+  const side = await desk.locator(".lt-admin-side").boundingBox(), main = await desk.locator(".lt-admin-main").boundingBox();
+  if (!(side.x + side.width <= main.x && Math.abs(side.y - main.y) < 2)) throw new Error("UI desktop: summary is not beside the list");
+  await desk.keyboard.press("/");
+  if (!(await desk.evaluate(() => document.activeElement?.type === "search"))) throw new Error("UI desktop: / did not focus search");
+  await desk.keyboard.press("Escape");
+  await desk.locator(".lt-member").first().click();
+  const panel = desk.locator(".lt-modal.is-sheet"); await panel.waitFor(); await desk.waitForTimeout(700);
+  const pb = await panel.boundingBox();
+  if (!(pb.x + pb.width > 1366 - 20 && pb.height > 800 - 40 && pb.width <= 560)) throw new Error("UI desktop: sheet is not a side panel " + JSON.stringify(pb));
+  if (out) await desk.screenshot({ path: `${out}/E5-desktop-admin.png` });
+  await desk.keyboard.press("Escape"); await panel.waitFor({ state: "detached" });
+  await desk.getByRole("button", { name: "Sign out" }).click();
+  await desk.goto(`http://localhost:${SITE}/`); await desk.waitForSelector("#emp");
+  if (!(await desk.evaluate(() => document.activeElement?.id === "emp"))) throw new Error("UI desktop: number box not ready to type in");
+  if (await desk.locator(".lt-remember input").isChecked()) throw new Error("UI desktop: remembers the number by default on a computer");
+  await desk.keyboard.type("14027"); await desk.keyboard.press("Enter"); await desk.waitForSelector(".lt-balances"); await desk.waitForTimeout(900);
+  const bal = await desk.locator(".lt-area-balance").boundingBox(), lv = await desk.locator(".lt-area-leave").boundingBox();
+  if (!(bal.x + bal.width <= lv.x && Math.abs(bal.y - lv.y) < 2)) throw new Error("UI desktop: record is not in two columns");
+  if (out) await desk.screenshot({ path: `${out}/E6-desktop-record.png` });
+  console.log("✓ UI on a computer: table sorts, side panel, two-column record, ready to type, not remembered");
   if (errs.length) throw new Error("page errors: " + JSON.stringify(errs));
   console.log("✓ App against the API: all checks passed");
 } finally {

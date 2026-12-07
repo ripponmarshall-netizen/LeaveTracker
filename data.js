@@ -3,7 +3,7 @@
    Tracker API, a Neon Function next to the Postgres database (neon/api.mjs).
    Without it the app runs a demo on this device only (made-up members, kept
    in localStorage), so it can be tried before Neon is set up. */
-import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable } from "./logic.js";
+import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
 const API = String(cfg.api || "").replace(/\/+$/, "");
@@ -38,7 +38,8 @@ function shape(row) {
       for (const k of KIND_KEYS) ent[KINDS[k].col] = e[KINDS[k].col] == null ? null : Number(e[KINDS[k].col]);
       return ent;
     }),
-    entries: asList(row.entries, "id").map((e) => ({
+    // Only the kinds the app tracks (a demo saved before v2.0 may hold vacation leave).
+    entries: asList(row.entries, "id").filter((e) => KINDS[e.kind]).map((e) => ({
       id: e.id,
       kind: e.kind,
       start_date: e.start_date,
@@ -167,7 +168,7 @@ const neonBackend = {
   async deleteEntry(empNo, id) {
     await call("DELETE", `/officer/members/${enc(empNo)}/entries/${enc(id)}`);
   },
-  /* Each rank's allowance: { rankId: { sick_days, dept_days, vac_days } }. */
+  /* Each rank's allowance: { rankId: { sick_days, dept_days } }. */
   async getRankAllowances() {
     return readRankTable((await call("GET", "/officer/rank-allowances")).ranks);
   },
@@ -195,53 +196,57 @@ function readRankTable(t) {
 }
 
 /* ================================================================ demo */
-const DEMO_KEY = "lt:demo:v3"; // v3: the Brigade's ranks
-const DEMO_RANKS_KEY = "lt:demo:v3:ranks";
+const DEMO_KEY = "lt:demo:v4"; // v4: sick and departmental leave only
+const DEMO_RANKS_KEY = "lt:demo:v4:ranks";
+// Demo data from earlier versions, cleared once.
+["lt:demo:v3", "lt:demo:v3:ranks"].forEach((k) => {
+  try {
+    localStorage.removeItem(k);
+  } catch {}
+});
 const SESSION_KEY = "lt:demo:session";
 const wait = (ms = 350) => new Promise((r) => setTimeout(r, ms));
 const uid = newId;
 
 function seed() {
-  const y = new Date().getFullYear();
+  const y = currentYear();
   const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
   const d = (yr, m, day) => `${yr}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   const e = (kind, a, b, days, certified = false, note = "") => ({ id: uid(), kind, start_date: a, end_date: b, days, certified, note });
-  const ent = (year, sick_days, dept_days, vac_days) => ({ year, sick_days, dept_days, vac_days });
+  const ent = (year, sick_days, dept_days) => ({ year, sick_days, dept_days });
   return [
     { emp_no: "JFB12034", full_name: "Kerry-Ann Brown", rank: "F/Fr.", station: "Port Antonio", updated_at: ago(2),
-      entitlements: [ent(y, 10, 20, 15), ent(y - 1, 10, 20, 15)],
+      entitlements: [ent(y, 10, 20), ent(y - 1, 10, 20)],
       entries: [
         e("sick", d(y, 2, 9), d(y, 2, 11), 3, true, "Medical certificate received."),
         e("departmental", d(y, 4, 13), d(y, 4, 24), 10),
-        e("vacation", d(y, 6, 1), d(y, 6, 12), 10),
         e("sick", d(y, 9, 2), d(y, 9, 2), 1),
         e("departmental", d(y, 11, 3), d(y, 11, 7), 5),
         e("sick", d(y - 1, 6, 16), d(y - 1, 6, 19), 4, true),
         e("departmental", d(y - 1, 8, 4), d(y - 1, 8, 22), 15),
-        e("vacation", d(y - 1, 12, 14), d(y - 1, 12, 23), 8),
       ] },
     { emp_no: "JFB19015", full_name: "Damion Campbell", rank: "L/Cpl.", station: "Port Antonio", updated_at: ago(9),
-      entitlements: [ent(y, 10, 20, 18)],
+      entitlements: [ent(y, 10, 20)],
       entries: [e("departmental", d(y, 7, 6), d(y, 7, 24), 15), e("sick", d(y, 3, 17), d(y, 3, 17), 0.5, false, "Half day.")] },
     { emp_no: "JFB21056", full_name: "Tashana Williams", rank: "F/Fr.", station: "Buff Bay", updated_at: ago(60),
-      entitlements: [ent(y, 10, 20, null)],
+      entitlements: [ent(y, 10, null)],
       entries: [e("sick", d(y, 1, 12), d(y, 1, 20), 9, true), e("sick", d(y, 5, 4), d(y, 5, 6), 3, true)] },
     { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "D/O.", station: "Buff Bay", updated_at: ago(0),
-      entitlements: [ent(y, 10, 24, 28)], entries: [] },
+      entitlements: [ent(y, 10, 24)], entries: [] },
     { emp_no: "JFB05102", full_name: "Shanique Reid", rank: "Sgt.", station: "Port Antonio", updated_at: ago(21),
-      entitlements: [ent(y, 10, 24, 25)],
+      entitlements: [ent(y, 10, 24)],
       entries: [
         e("departmental", d(y, 12, 1), d(y, 12, 12), 10, false, "Approved by the Divisional Officer."),
-        e("vacation", d(y, 3, 2), d(y, 3, 27), 20, false, "Includes 5 days carried forward."),
+        e("departmental", d(y, 3, 2), d(y, 3, 13), 10, false, "Includes 2 days carried forward."),
       ] },
   ].map((m) => ({ active: true, ...m }));
 }
 // Made-up numbers for the demo only.
 const DEMO_RANKS = {
-  ffr: { sick_days: 10, dept_days: 20, vac_days: 15 },
-  lcpl: { sick_days: 10, dept_days: 20, vac_days: 18 },
-  sgt: { sick_days: 10, dept_days: 24, vac_days: 25 },
-  do: { sick_days: 10, dept_days: 24, vac_days: 28 },
+  ffr: { sick_days: 10, dept_days: 20 },
+  lcpl: { sick_days: 10, dept_days: 20 },
+  sgt: { sick_days: 10, dept_days: 24 },
+  do: { sick_days: 10, dept_days: 24 },
 };
 function load() {
   try {
@@ -329,7 +334,8 @@ const demoBackend = {
     await wait(250);
     const list = load();
     const m = list.find((x) => x.emp_no === empNo);
-    const vals = { sick_days: days.sick_days, dept_days: days.dept_days, vac_days: days.vac_days };
+    if (!m) throw new AppError("That member no longer exists. Reload the list.");
+    const vals = allowanceCols(days);
     const ent = m.entitlements.find((e) => +e.year === +year);
     if (ent) Object.assign(ent, vals);
     else m.entitlements.push({ year, ...vals });
@@ -353,8 +359,10 @@ const demoBackend = {
     await wait(250);
     const list = load();
     const m = list.find((x) => x.emp_no === empNo);
+    if (!m) throw new AppError("That member no longer exists. Reload the list.");
     const row = entryRow(e);
-    if (e.id) Object.assign(m.entries.find((x) => x.id === e.id), row);
+    const old = e.id && m.entries.find((x) => x.id === e.id);
+    if (old) Object.assign(old, row);
     else m.entries.push({ id: uid(), ...row });
     touch(m);
     save(list);

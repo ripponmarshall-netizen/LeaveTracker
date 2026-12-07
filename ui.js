@@ -14,6 +14,11 @@ export function cx(...parts) {
   return parts.filter(Boolean).join(" ");
 }
 
+/* From this width a "sheet" opens as a panel from the right (styles.css
+   uses the same width), so it isn't pulled down to close. */
+export const DRAWER_MQ = "(min-width: 900px)";
+const isDrawer = () => typeof window !== "undefined" && window.matchMedia && matchMedia(DRAWER_MQ).matches;
+
 export function Card({ class: cls, children, ...rest }) {
   return html`<section class=${cx("lt-card", cls)} ...${rest}>${children}</section>`;
 }
@@ -29,7 +34,8 @@ export function SectionHead({ title, subtitle, right }) {
 }
 
 /* SegToggle — an iOS segmented control. The active pill slides between
-   options on a spring, swinging past and settling back. */
+   options on a spring, swinging past and settling back. One Tab stop;
+   the arrow keys move between options, as with radio buttons. */
 export function SegToggle({ options, value, onChange, small, full, label }) {
   const rootRef = useRef(null);
   const [pill, setPill] = useState(null);
@@ -47,13 +53,21 @@ export function SegToggle({ options, value, onChange, small, full, label }) {
     ro.observe(root);
     return () => ro.disconnect();
   }, [activeIndex, options.length, options.map((o) => o.l).join("|")]);
-  return html`<div ref=${rootRef} role="radiogroup" aria-label=${label}
+  const onKeyDown = (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step || !options.length) return;
+    e.preventDefault();
+    const i = (Math.max(0, activeIndex) + step + options.length) % options.length;
+    onChange(options[i].v);
+    requestAnimationFrame(() => rootRef.current?.querySelectorAll("[data-seg]")[i]?.focus());
+  };
+  return html`<div ref=${rootRef} role="radiogroup" aria-label=${label} onKeyDown=${onKeyDown}
     class=${cx("lt-seg", small && "is-small", full && "is-full", pill && "is-measured")}>
     ${pill && html`<span aria-hidden="true" class="lt-seg-pill"
       style=${{ width: pill.w + "px", height: pill.h + "px", transform: `translate(${pill.x}px, ${pill.y}px)` }} />`}
     ${options.map(
-      (o) => html`<button key=${String(o.v)} type="button" data-seg role="radio" aria-checked=${o.v === value ? "true" : "false"}
-        onClick=${() => o.v !== value && onChange(o.v)}>${o.l}</button>`,
+      (o, i) => html`<button key=${String(o.v)} type="button" data-seg role="radio" aria-checked=${o.v === value ? "true" : "false"}
+        tabIndex=${i === Math.max(0, activeIndex) ? 0 : -1} onClick=${() => o.v !== value && onChange(o.v)}>${o.l}</button>`,
     )}
   </div>`;
 }
@@ -214,7 +228,7 @@ function useSheetDrag(sheetRef, backdropRef, close, enabled) {
       if (bd) bd.style.opacity = y > 0 ? String(Math.max(0.25, 1 - y / (el.offsetHeight * 1.4))) : "";
     };
     const onStart = (e) => {
-      if (done || e.touches.length !== 1) return (start = null);
+      if (done || e.touches.length !== 1 || isDrawer()) return (start = null);
       stopSpring?.();
       stopSpring = null;
       const t = e.touches[0];
@@ -405,8 +419,8 @@ export const LockIcon = ({ size = 18 }) =>
   svg(size, html`<rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V7.5a4 4 0 0 1 8 0V11" />`);
 export const SearchIcon = ({ size = 17 }) => svg(size, html`<circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />`);
 export const PlusIcon = ({ size = 17 }) => svg(size, html`<path d="M12 5v14M5 12h14" />`, "stroke-width:2.2");
-export const ChevronIcon = ({ size = 14, dir = "right" }) =>
-  svg(size, html`<path d=${dir === "down" ? "M6 9l6 6 6-6" : dir === "left" ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} />`, "stroke-width:2.2");
+const CHEVRONS = { down: "M6 9l6 6 6-6", up: "M6 15l6-6 6 6", left: "M15 6l-6 6 6 6", right: "M9 6l6 6-6 6" };
+export const ChevronIcon = ({ size = 14, dir = "right" }) => svg(size, html`<path d=${CHEVRONS[dir] || CHEVRONS.right} />`, "stroke-width:2.2");
 export const ArrowLeftIcon = ({ size = 17 }) => svg(size, html`<path d="M19 12H5M11 18l-6-6 6-6" />`);
 export const LogoutIcon = ({ size = 17 }) =>
   svg(size, html`<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 17l-5-5 5-5M5 12h11" />`);
