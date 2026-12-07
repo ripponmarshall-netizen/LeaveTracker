@@ -151,6 +151,27 @@ await t("the officer can delete members but not change who is an officer", async
   await assertFails(getDocs(collection(officer, "admins")));
 });
 
+await t("only the officer can read or change each rank's allowance", async () => {
+  const table = { ffr: { sick_days: 10, dept_days: 20, vac_days: 15 }, sgt: { sick_days: 10, dept_days: 24, vac_days: 25 } };
+  await assertFails(setDoc(doc(pub, "settings", "allowances"), { ranks: table, updated_at: serverTimestamp() }));
+  await assertFails(setDoc(doc(other, "settings", "allowances"), { ranks: table, updated_at: serverTimestamp() }));
+  await assertSucceeds(setDoc(doc(officer, "settings", "allowances"), { ranks: table, updated_at: serverTimestamp() }));
+  const snap = await assertSucceeds(getDoc(doc(officer, "settings", "allowances")));
+  assert.equal(snap.data().ranks.sgt.vac_days, 25);
+  await assertFails(getDoc(doc(pub, "settings", "allowances")));
+  await assertFails(getDoc(doc(other, "settings", "allowances")));
+  await assertFails(setDoc(doc(officer, "settings", "allowances"), { ranks: table, updated_at: past }));
+  await assertFails(setDoc(doc(officer, "settings", "allowances"), { ranks: table, updated_at: serverTimestamp(), note: "x" }));
+  await assertFails(setDoc(doc(officer, "settings", "allowances"), { ranks: [], updated_at: serverTimestamp() }));
+  await assertFails(deleteDoc(doc(officer, "settings", "allowances")));
+  await assertFails(setDoc(doc(officer, "settings", "other"), { ranks: table, updated_at: serverTimestamp() }));
+  // The table and the members who follow it, in one batch.
+  const b = writeBatch(officer);
+  b.set(doc(officer, "settings", "allowances"), { ranks: { ...table, ffr: { sick_days: 10, dept_days: 20, vac_days: 18 } }, updated_at: serverTimestamp() });
+  b.update(doc(officer, "members", "JFB14028"), new FieldPath("entitlements", "2026"), { sick_days: 10, dept_days: 20, vac_days: 18 }, "updated_at", serverTimestamp());
+  await assertSucceeds(b.commit());
+});
+
 await env.clearFirestore();
 await env.cleanup();
 console.log(`✓ Firestore rules: ${n} groups passed`);

@@ -22,7 +22,7 @@ It runs on **Firebase** (Google), free Spark plan, no card needed. Menu names be
 1. **Create a project** at [console.firebase.google.com](https://console.firebase.google.com) → Create a project. Google Analytics isn't needed; switch it off.
 2. **Add a web app.** Project overview → Add app → Web (`</>`) → nickname "Leave Tracker" → Register (leave Firebase Hosting unticked). It shows a `firebaseConfig` with `apiKey`, `authDomain`, `projectId` and `appId`. In this repo, open `config.js` → pencil icon → paste those four values → commit. They're meant to be public; the rules are what protect the records.
 3. **Create the database.** Build → Firestore Database → Create database → Standard edition if asked → a **US East** location (closest to Jamaica; it can't be changed later) → **production mode**.
-4. **Paste the rules.** Firestore Database → Rules → delete what's there → paste all of [`firebase/firestore.rules`](firebase/firestore.rules) → **Publish**.
+4. **Paste the rules.** Firestore Database → Rules → delete what's there → paste all of [`firebase/firestore.rules`](firebase/firestore.rules) → **Publish**. Do this again whenever that file changes in an update; if **Rank allowances** says it couldn't load, this is why.
 5. **Turn on email sign-in.** Build → Authentication → Get started → Sign-in method → Email/Password → Enable → Save.
 6. **Create the leave officer's login.** Authentication → Users → Add user → their email and a strong password. Copy the **User UID** from the list.
 7. **Make that login the leave officer.** Firestore Database → Data → Start collection → Collection ID `admins` → Document ID: paste the UID → one field: `note`, string, `leave officer` → Save.
@@ -39,20 +39,25 @@ To check it: sign in as the leave officer, add yourself, then look yourself up f
 
 ### Loading every member at once
 
-Leave officer → **Import members** → choose a CSV file, or copy the rows from a spreadsheet (Numbers, Excel, Google Sheets) and paste them. Columns: employment number, full name, rank, station; a heading row is fine, and with headings the columns can be in any order. It shows what it will add, who's already there and any lines it can't read, before anything is saved.
+Leave officer → **Import members** → choose a CSV file, or copy the rows from a spreadsheet (Numbers, Excel, Google Sheets) and paste them. Columns: employment number, full name, rank, station; a heading row is fine, and with headings the columns can be in any order. Ranks can be short (`F/Fr.`) or in full (`Firefighter`); a line with any other rank is listed as a problem and not added. It shows what it will add, who's already there and any lines it can't read, before anything is saved.
+
+### Ranks
+
+Lowest first: **F/Fr.** Firefighter, **L/Cpl.** Lance Corporal, **Sgt.** Sergeant, **D/O.** District Officer, **Asst. Supt.** Assistant Superintendent, **Supt.** Superintendent. The leave officer picks one under a member's **Details**; nobody else can change a rank. To add a rank, add a line to `RANKS` in `logic.js`, in its place in the order.
 
 ### Allowances by rank
 
-**Set allowances** → pick the year → **Who**: everyone, or one rank → type the days → **Set**. With a rank picked, **Copy what most of them had in 2026** fills in last year's numbers for that rank. A box left empty is left alone, and it only fills in what members don't have for that year yet, so carried-forward days already entered are kept (switch on **Replace** to overwrite).
+Leave officer → **Rank allowances**: one row per rank, with the days of sick, departmental and vacation leave a year. Change them whenever the allotment changes, then **Save rank allowances**.
 
-- Each new year: run it once per rank.
-- A new member mid-year: open them → **Allowance** → **Use the usual Firefighter allowance** (it shows what most others of their rank have), or run Set allowances for their rank again; only they get it.
-- Ranks are typed under Details. The box suggests ranks already in use so spellings match; "Cpl." and "cpl" count as one.
-- **Promotions:** only the leave officer can change a rank (open them → **Details** → Rank → **Save details**). Saving a new rank takes you straight to their allowance for this year, showing what they have now and the usual allowance for the new rank. Tap it, add any days they carried forward, then save. Nothing changes until you save, so if the new allowance only starts next year, leave this year as it is.
+- **Changing a rank's figures** moves everyone of that rank who's on the old figures to the new ones, for this year and any later year already given out. Anyone with their own figures (days carried forward, say) is left alone, and past years never change. It tells you how many before you save.
+- **Each new year:** under **Give them out for**, pick the year → **Give N members their 2027 allowance**. It only fills in what members don't have yet, so carried-forward days already entered are kept.
+- **New members and promotions:** after adding someone, or saving a new rank under Details, their Allowance tab offers **Use the Sgt. allowance** (one tap). Add any days carried forward, then save.
+- **One member different:** open them → **Allowance** → type their figures → Save. From then on they count as having their own figures.
+- Members with no rank, or one not on the list, are given theirs one by one.
 
 ### Backups
 
-Leave officer → **Download** → **Backup of everything** saves one file with every member, allowance and leave entry. Do it monthly and keep it in Files or iCloud Drive. To restore, choose that file under **Import members**: anyone missing is put back with their leave. **All leave as a spreadsheet** gives one row per spell of leave for Numbers, Excel or Google Sheets. Both include sick leave, so keep them as carefully as the paper records.
+Leave officer → **Download** → **Backup of everything** saves one file with every member, allowance and leave entry, and the rank allowances. Do it monthly and keep it in Files or iCloud Drive. To restore, choose that file under **Import members**: anyone missing is put back with their leave, and the rank allowances too if none are set. **All leave as a spreadsheet** gives one row per spell of leave for Numbers, Excel or Google Sheets. Both include sick leave, so keep them as carefully as the paper records.
 
 ---
 
@@ -70,7 +75,7 @@ Leave officer → **Download** → **Backup of everything** saves one file with 
 ## Privacy and security: read before going live
 
 1. **An employment number is an identifier, not a password, and JFB numbers are easy to guess.** Anyone who knows or guesses someone's number can see that person's leave, sick leave included. With a fixed pattern (JFB, a year, three digits) there are only about a thousand numbers per intake year, so a short script could try every number and collect the whole Division's records in minutes. Sick leave is health-related information, which Jamaica's Data Protection Act 2020 treats as sensitive. Before launch, decide with the Division whether that's acceptable. If it isn't, the usual fix is a short PIN per member; with Firestore that means filing each record under a scrambled (hashed) mix of number and PIN, a moderate change to `data.js` and the rules.
-2. **What the public can do:** read one active member's record by its number. They can't list members, see inactive members or change anything. **The officer:** everything, after signing in. **Anyone else who signs in:** nothing extra. This is all in [`firebase/firestore.rules`](firebase/firestore.rules) and tested on every push (see Tests). Everything on a member's record is shown to that member, so never add officer-only notes to it.
+2. **What the public can do:** read one active member's record by its number. They can't list members, see inactive members, see the rank allowances or change anything. **The officer:** everything, after signing in. **Anyone else who signs in:** nothing extra. This is all in [`firebase/firestore.rules`](firebase/firestore.rules) and tested on every push (see Tests). Everything on a member's record is shown to that member, so never add officer-only notes to it.
 3. **The rules check who may write and the outline of each record** (the JFB number, name, that "updated" moves). Each leave entry and allowance is checked by the app before saving, not by the rules, so the officer's account is what protects the data: give it a strong password used nowhere else.
 4. The site asks search engines not to index it (`noindex`).
 5. **Free plan limits:** the Spark plan doesn't pause when idle, but has daily limits (around 50,000 reads and 20,000 writes a day; check the current figures). A lookup is one read; opening the officer's list reads one per member. If a limit is hit the app says so, and it resets the next day.
@@ -84,10 +89,10 @@ Leave officer → **Download** → **Backup of everything** saves one file with 
 | --- | --- |
 | `index.html` | The page: applies the saved theme before first paint, loads `config.js` and `app.js` |
 | `config.js` | **The only file to edit:** the Firebase web config, who members should contact, number-pad setting |
-| `app.js` | The screens: lookup, a member's record, and the leave officer's area (members, allowances by rank, leave, import, download) |
+| `app.js` | The screens: lookup, a member's record, and the leave officer's area (members, rank allowances, leave, import, download) |
 | `ui.js` | Shared pieces ported from the Night Shift Calculator: cards, segmented control, counting numbers, dialogs, pull-down sheets, toasts |
 | `data.js` | Talks to Firebase, or runs the on-device demo when `config.js` is empty |
-| `logic.js` | Dates, day counts, balances, ranks, CSV and wording (no screen, no network) |
+| `logic.js` | The ranks, dates, day counts, balances, allowances by rank, CSV and wording (no screen, no network) |
 | `styles.css` | Theme tokens (dark and light), spring easings and all styles |
 | `firebase/firestore.rules` | Who can read and change what. Paste into the Firebase console |
 | `firebase/test/` | Checks of the rules, and of the app's data layer, against the Firebase emulators (tests only) |
@@ -99,9 +104,9 @@ Leave officer → **Download** → **Backup of everything** saves one file with 
 
 GitHub Actions runs these on every push (`.github/workflows/ci.yml`):
 
-- `node logic.test.js`: employment numbers, day counts, year rules, balances for all three kinds, ranks, bulk allowances, CSV import, backups, Jamaica-time dates, wording.
-- `firebase/test/rules.test.mjs`: the rules in the Firestore emulator. The public can read one active member and nothing else; only the officer can list or write; numbers must be JFB and five digits; "updated" must move on every change.
-- `firebase/test/app.test.mjs`: the app's own `data.js` in Chromium against the Auth and Firestore emulators. Signing in, adding, renumbering, allowances by rank, a promotion, leave, import, backup and restore, as the officer, another account and the public.
+- `node logic.test.js`: employment numbers, day counts, year rules, balances for all three kinds, ranks, allowances by rank (giving out a year, changes following), CSV import, backups, Jamaica-time dates, wording.
+- `firebase/test/rules.test.mjs`: the rules in the Firestore emulator. The public can read one active member and nothing else; only the officer can list or write, or see the rank allowances; numbers must be JFB and five digits; "updated" must move on every change.
+- `firebase/test/app.test.mjs`: the app's own `data.js` in Chromium against the Auth and Firestore emulators. Signing in, adding, renumbering, rank allowances, a promotion, leave, import, backup and restore, as the officer, another account and the public.
 
 ---
 

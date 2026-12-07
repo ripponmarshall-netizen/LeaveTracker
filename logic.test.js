@@ -180,42 +180,71 @@ t("allowances for many members at once", () => {
 });
 
 t("ranks", () => {
-  assert.equal(L.rankKey("  Cpl. "), "cpl");
-  assert.equal(L.rankKey("L/Cpl."), "l/cpl");
-  assert.equal(L.rankKey(null), "");
-  const ms = [
-    { emp_no: "JFB14027", rank: "Firefighter" },
-    { emp_no: "JFB18007", rank: "firefighter" },
-    { emp_no: "JFB12034", rank: "Firefighter " },
-    { emp_no: "JFB09115", rank: "Cpl." },
-    { emp_no: "JFB05102", rank: "Cpl" },
-    { emp_no: "JFB21056", rank: "" },
-  ];
-  const rs = L.ranksOf(ms);
-  assert.deepEqual(rs.map((r) => [r.key, r.label, r.members.length]), [
-    ["cpl", "Cpl.", 2], // tie: first spelling seen
-    ["firefighter", "Firefighter", 3],
-  ]);
+  assert.deepEqual(L.RANKS.map((r) => r.abbr), ["F/Fr.", "L/Cpl.", "Sgt.", "D/O.", "Asst. Supt.", "Supt."]);
+  for (const [typed, abbr] of [["F/Fr.", "F/Fr."], [" ffr ", "F/Fr."], ["Firefighter", "F/Fr."], ["FIREFIGHTER", "F/Fr."],
+    ["L/Cpl", "L/Cpl."], ["lance corporal", "L/Cpl."], ["Sgt", "Sgt."], ["Sergeant", "Sgt."], ["D/O", "D/O."], ["District Officer", "D/O."],
+    ["Asst. Supt.", "Asst. Supt."], ["Asst Supt", "Asst. Supt."], ["Assistant Superintendent", "Asst. Supt."], ["Supt.", "Supt."], ["superintendent", "Supt."]])
+    assert.equal(L.findRank(typed)?.abbr, abbr, typed);
+  for (const typed of ["", null, "Cpl.", "Fireman", "Supt. 2"]) assert.equal(L.findRank(typed), null, String(typed));
+  assert.equal(L.rankLabel("Firefighter"), "F/Fr.");
+  assert.equal(L.rankLabel(" Cpl. "), "Cpl.");
+  assert.equal(L.rankLabel(null), "");
 });
 
-t("the usual allowance for a group", () => {
-  const e = (year, s, d, v) => ({ year, sick_days: s, dept_days: d, vac_days: v });
+t("allowances by rank", () => {
+  const a = (s, d, v) => ({ sick_days: s, dept_days: d, vac_days: v });
+  const e = (year, s, d, v) => ({ year, ...a(s, d, v) });
+  assert.ok(L.sameAllowance(a(10, 20, 15), { ...a(10, 20, 15), year: 2026 }));
+  assert.ok(L.sameAllowance(a(10, null, 15), { sick_days: 10, vac_days: 15 }));
+  assert.ok(!L.sameAllowance(a(10, 20, 15), a(10, 20, 18)));
+  assert.ok(L.hasAllowance(a(null, null, 0)) && !L.hasAllowance(a(null, null, null)) && !L.hasAllowance(undefined));
+
+  const table = { ffr: a(10, 20, 15), sgt: a(12, 20, 21) };
   const ms = [
-    { entitlements: [e(2026, 10, 20, 15)] },
-    { entitlements: [e(2026, 10, 24, 15)] }, // carried forward
-    { entitlements: [e(2026, 10, 20, 15), e(2025, 10, 20, 12)] },
-    { entitlements: [e(2025, 10, 20, 12)] },
-    { entitlements: [e(2026, null, null, null)] },
+    { emp_no: "JFB14027", rank: "F/Fr.", entitlements: [] },
+    { emp_no: "JFB18007", rank: "Firefighter", entitlements: [e(2026, 10, 24, null)] }, // carried-forward dept
+    { emp_no: "JFB12034", rank: "Sgt.", entitlements: [e(2026, 12, 20, 21)] },
+    { emp_no: "JFB09115", rank: "L/Cpl.", entitlements: [] }, // no allowance for L/Cpl. yet
+    { emp_no: "JFB21056", rank: "", entitlements: [] },
+    { emp_no: "JFB05102", rank: "Cpl.", entitlements: [] },
   ];
-  assert.deepEqual(L.commonAllowance(ms, 2026), { sick_days: 10, dept_days: 20, vac_days: 15, count: 2 });
-  assert.deepEqual(L.commonAllowance(ms, 2025), { sick_days: 10, dept_days: 20, vac_days: 12, count: 2 });
-  assert.equal(L.commonAllowance(ms, 2024), null);
-  assert.equal(L.commonAllowance([], 2026), null);
+  const f = L.fillRows(ms, table, 2026);
+  assert.deepEqual(f.rows, [
+    { emp_no: "JFB14027", year: 2026, sick_days: 10, dept_days: 20, vac_days: 15 },
+    { emp_no: "JFB18007", year: 2026, sick_days: 10, dept_days: 24, vac_days: 15 },
+  ]);
+  assert.deepEqual(f.noAllowance.map((m) => m.emp_no), ["JFB09115"]);
+  assert.deepEqual(f.noRank.map((m) => m.emp_no), ["JFB21056", "JFB05102"]);
+
+  // F/Fr. vacation goes from 15 to 18: those on the standard figures follow, from 2026 on.
+  const ffs = [
+    { emp_no: "JFB14027", rank: "F/Fr.", entitlements: [e(2025, 10, 20, 15), e(2026, 10, 20, 15), e(2027, 10, 20, 15)] },
+    { emp_no: "JFB18007", rank: "F/Fr.", entitlements: [e(2026, 10, 20, 19)] }, // their own figures
+    { emp_no: "JFB12034", rank: "Sgt.", entitlements: [e(2026, 10, 20, 15)] }, // another rank
+  ];
+  const fo = L.followRows(ffs, "ffr", a(10, 20, 15), a(10, 20, 18), 2026);
+  assert.deepEqual(fo.rows, [
+    { emp_no: "JFB14027", year: 2026, sick_days: 10, dept_days: 20, vac_days: 18 },
+    { emp_no: "JFB14027", year: 2027, sick_days: 10, dept_days: 20, vac_days: 18 },
+  ]);
+  assert.deepEqual(fo.kept.map((m) => m.emp_no), ["JFB18007"]);
+  // First time set, cleared, or unchanged: nobody moves.
+  assert.deepEqual(L.followRows(ffs, "ffr", null, a(10, 20, 18), 2026).rows, []);
+  assert.deepEqual(L.followRows(ffs, "ffr", a(10, 20, 15), a(null, null, null), 2026).rows, []);
+  assert.deepEqual(L.followRows(ffs, "ffr", a(10, 20, 15), a(10, 20, 15), 2026).rows, []);
+
+  assert.deepEqual(L.checkRankTable({ ffr: { sick_days: 10, vac_days: 15.5 }, sgt: a(null, null, null) }), { ffr: a(10, null, 15.5) });
+  assert.equal(L.checkRankTable({ cpl: a(10, 20, 15) }), null);
+  assert.equal(L.checkRankTable({ ffr: a(10, 20, 1.3) }), null);
+  assert.equal(L.checkRankTable({ ffr: a(10, 20, 400) }), null);
+  assert.equal(L.checkRankTable([]), null);
 });
 
 t("search", () => {
-  const m = { full_name: "Kerry-Ann Brown", emp_no: "JFB14027", rank: "Firefighter", station: "Port Antonio" };
+  const m = { full_name: "Kerry-Ann Brown", emp_no: "JFB14027", rank: "F/Fr.", station: "Port Antonio" };
   assert.ok(L.matches(m, "brown"));
+  assert.ok(L.matches(m, "f/fr"));
+  assert.ok(L.matches(m, "firefighter"));
   assert.ok(L.matches(m, "14027"));
   assert.ok(L.matches(m, "jfb14"));
   assert.ok(L.matches(m, "antonio"));
@@ -244,21 +273,25 @@ t("members from a CSV", () => {
   const csv = [
     "Station,Name,Employment number,Rank",
     "Port Antonio,Kerry-Ann  Brown,jfb 14027,Firefighter",
-    "Buff Bay,Andre Clarke,09115,Cpl.",
-    "Buff Bay,No Number,,Cpl.",
-    "Buff Bay,Short,JFB1234,Cpl.",
-    "Buff Bay,Twice,JFB14027,Cpl.",
+    "Buff Bay,Andre Clarke,09115,District Officer",
+    "Buff Bay,No Number,,Sgt.",
+    "Buff Bay,Short,JFB1234,Sgt.",
+    "Buff Bay,Twice,JFB14027,Sgt.",
     "Buff Bay,Already Here,JFB12034,Sgt.",
+    "Buff Bay,Not A Rank,JFB19001,Cpl.",
+    "Buff Bay,No Rank,JFB19002,",
   ].join("\n");
   const r = L.membersFromCsv(csv, ["JFB12034"]);
   assert.deepEqual(r.add, [
-    { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "Firefighter", station: "Port Antonio", active: true },
-    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Cpl.", station: "Buff Bay", active: true },
+    { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "F/Fr.", station: "Port Antonio", active: true },
+    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "D/O.", station: "Buff Bay", active: true },
+    { emp_no: "JFB19002", full_name: "No Rank", rank: "", station: "Buff Bay", active: true },
   ]);
   assert.equal(r.skipped, 1);
-  assert.equal(r.problems.length, 3);
+  assert.equal(r.problems.length, 4);
   assert.match(r.problems[0], /^Line 4: /);
   assert.match(r.problems[2], /twice/);
+  assert.match(r.problems[3], /^Line 8: rank “Cpl\.” isn't on the list: F\/Fr\., L\/Cpl\., Sgt\., D\/O\., Asst\. Supt\., Supt\.$/);
   // No heading row: number, name, rank, station.
   const plain = L.membersFromCsv("JFB18007,Damion Campbell,L/Cpl.,Port Antonio");
   assert.equal(plain.add[0].rank, "L/Cpl.");
@@ -279,9 +312,16 @@ t("restoring from a backup", () => {
   });
   const r = L.membersFromBackup(backup, ["JFB12034"]);
   assert.deepEqual(r.add.map((m) => m.emp_no), ["JFB14027"]);
+  assert.equal(r.add[0].rank, "F/Fr.");
+  assert.equal(r.rankAllowances, null);
   assert.equal(r.add[0].entries.length, 1);
   assert.equal(r.skipped, 1);
   assert.equal(r.problems.length, 2);
+  const withTable = L.membersFromBackup(JSON.stringify({ members: [], rank_allowances: { sgt: { sick_days: 12, dept_days: 20, vac_days: 21 } } }));
+  assert.deepEqual(withTable.rankAllowances, { sgt: { sick_days: 12, dept_days: 20, vac_days: 21 } });
+  const badTable = L.membersFromBackup(JSON.stringify({ members: [], rank_allowances: { cpl: { sick_days: 1 } } }));
+  assert.equal(badTable.rankAllowances, null);
+  assert.match(badTable.problems[0], /rank allowances/);
   assert.match(L.membersFromBackup("not json").problems[0], /isn't a Leave Tracker backup/);
   assert.match(L.membersFromBackup("{}").problems[0], /isn't a Leave Tracker backup/);
 });

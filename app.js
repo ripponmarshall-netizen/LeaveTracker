@@ -14,7 +14,7 @@ import { api, DEMO, DEMO_PASSWORD } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "1.1";
+const VERSION = "1.2";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 const CREST = "assets/jfb-crest.png";
 const CREST_SM = "assets/jfb-crest-96.png";
@@ -301,7 +301,7 @@ function RecordView({ record, onBack, onUpdate }) {
     }
   };
   const joined = L.joinYear(record.emp_no);
-  const meta = [`Emp. No. ${record.emp_no}`, record.rank, record.station, joined && `Joined ${joined}`].filter(Boolean).join(" · ");
+  const meta = [`Emp. No. ${record.emp_no}`, L.rankLabel(record.rank), record.station, joined && `Joined ${joined}`].filter(Boolean).join(" · ");
   return html`<main class="lt-page lt-view">
     <${DemoBanner} />
     <${Card}>
@@ -355,7 +355,9 @@ function AdminView() {
   const [sheet, setSheet] = useState(null); // { emp, tab }
   const [entry, setEntry] = useState(null); // { emp, entry }
   const [adding, setAdding] = useState(false);
-  const [bulk, setBulk] = useState(false);
+  const [table, setTable] = useState(null); // each rank's allowance
+  const [tableErr, setTableErr] = useState("");
+  const [rankDlg, setRankDlg] = useState(false);
   const [importing, setImporting] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [leaving, setLeaving] = useState([]);
@@ -377,6 +379,11 @@ function AdminView() {
   }, [user?.email]);
   const reload = async () => {
     setLoadErr("");
+    setTableErr("");
+    api.getRankAllowances().then(setTable, (e) => {
+      setTable(null);
+      setTableErr(e.message);
+    });
     try {
       setMembers(await api.listMembers());
     } catch (e) {
@@ -411,7 +418,6 @@ function AdminView() {
     for (const k of L.KIND_KEYS) totals[k] += s[k].taken;
   }
   const list = (members || []).filter((m) => L.matches(m, q));
-  const ranks = L.ranksOf(members || []);
   const sheetMember = sheet && (members || []).find((m) => m.emp_no === sheet.emp);
   const yearOpts = [L.currentYear() + 1, L.currentYear(), L.currentYear() - 1].map((y) => ({ v: y, l: String(y) }));
 
@@ -435,8 +441,11 @@ function AdminView() {
         </div>
         <div class="lt-toolbar">
           <button type="button" class="lt-btn is-accent" onClick=${() => setAdding(true)}><${PlusIcon} /> Add member</button>
-          <button type="button" class="lt-btn" onClick=${() => setBulk(true)} disabled=${!active.length}><${CalendarIcon} size=${17} /> Set allowances</button>
+          <button type="button" class="lt-btn" onClick=${() => setRankDlg(true)} disabled=${!table}><${CalendarIcon} size=${17} /> Rank allowances</button>
         </div>
+        ${tableErr && html`<div class="lt-error" style="margin:-2px 0 10px">
+          Rank allowances couldn't load (${tableErr}). If the app was just updated, paste the latest firestore.rules into Firebase (README, step 4), then reload.
+        </div>`}
         <div class="lt-toolbar is-quiet">
           <button type="button" class="lt-btn" onClick=${() => setImporting(true)} disabled=${members == null}><${UploadIcon} /> Import members</button>
           <button type="button" class="lt-btn" onClick=${() => setDownloading(true)} disabled=${!members?.length}><${DownloadIcon} /> Download</button>
@@ -470,7 +479,7 @@ function AdminView() {
       </p>
     </main>
     ${sheetMember && html`<${MemberSheet} key=${"sheet"} member=${sheetMember} initialYear=${year} initialTab=${sheet.tab}
-        leaving=${leaving} members=${members} ranks=${ranks}
+        leaving=${leaving} table=${table || {}}
         onClose=${() => setSheet(null)}
         onAddLeave=${(y) => setEntry({ emp: sheetMember.emp_no, entry: null, year: y })}
         onEditLeave=${(e) => setEntry({ emp: sheetMember.emp_no, entry: e, year: L.yearOf(e.start_date) })}
@@ -487,15 +496,16 @@ function AdminView() {
     ${adding && html`<${Modal} label="Add member" maxWidth=${440} onClose=${() => setAdding(false)}>
         ${(close) => html`
           <${ModalHead} title="Add member" sub="They'll be able to check their leave right away." onClose=${close} />
-          <${MemberForm} ranks=${ranks} onCancel=${close} onSaved=${async (emp) => {
+          <${MemberForm} onCancel=${close} onSaved=${async (emp) => {
             close();
             await refreshOne(emp);
             setSheet({ emp, tab: "allowance" });
           }} />`}
       <//>`}
-    ${bulk && html`<${BulkAllowance} members=${active} defaultYear=${year} onClose=${() => setBulk(false)} onDone=${reload} />`}
-    ${importing && html`<${ImportDialog} members=${members || []} onClose=${() => setImporting(false)} onDone=${reload} />`}
-    ${downloading && html`<${DownloadDialog} members=${members || []} onClose=${() => setDownloading(false)} />`}
+    ${rankDlg && html`<${RankAllowances} members=${members || []} table=${table || {}} onClose=${() => setRankDlg(false)}
+        onSaved=${(t, changedMembers) => { setTable(t); if (changedMembers) reload(); }} />`}
+    ${importing && html`<${ImportDialog} members=${members || []} table=${table} onClose=${() => setImporting(false)} onDone=${reload} />`}
+    ${downloading && html`<${DownloadDialog} members=${members || []} table=${table} onClose=${() => setDownloading(false)} />`}
   `;
 }
 
@@ -511,7 +521,7 @@ function MemberRow({ m, year, onOpen }) {
     <span class="lt-avatar" aria-hidden="true">${L.initials(m.full_name)}</span>
     <span class="lt-member-main">
       <span class="lt-member-name">${m.full_name}</span>
-      <span class="lt-member-sub">${[m.emp_no, m.rank, m.station, !m.active && "Inactive"].filter(Boolean).join(" · ")}</span>
+      <span class="lt-member-sub">${[m.emp_no, L.rankLabel(m.rank), m.station, !m.active && "Inactive"].filter(Boolean).join(" · ")}</span>
     </span>
     <span class="lt-pills">${s.kinds.map(pill)}</span>
   </button>`;
@@ -572,22 +582,20 @@ function NotAdmin({ user, error }) {
 }
 
 /* ------------------------------------------------- one member's sheet */
-function MemberSheet({ member, members, ranks, initialYear, initialTab, leaving, onClose, onAddLeave, onEditLeave, onChanged, onDeleted }) {
+function MemberSheet({ member, table, initialYear, initialTab, leaving, onClose, onAddLeave, onEditLeave, onChanged, onDeleted }) {
   const [tab, setTab] = useState(initialTab || "leave");
   const [year, setYear] = useState(initialYear);
   // Set when the officer saves a new rank (a promotion): the Allowance tab
-  // then offers the new rank's usual allowance.
+  // then offers the new rank's allowance.
   const [promoted, setPromoted] = useState(false);
   const years = useMemo(() => {
     const ys = new Set([...L.yearsFor(member), L.currentYear() + 1]);
     return [...ys].sort((a, b) => b - a).slice(0, 4);
   }, [member]);
   const sum = L.summarise(member, year);
-  // Others of the same rank, for "use the usual allowance for this rank".
-  const rk = L.rankKey(member.rank);
-  const peers = rk ? (members || []).filter((m) => m.emp_no !== member.emp_no && L.rankKey(m.rank) === rk) : [];
+  const rankAllowance = table[L.findRank(member.rank)?.id] || null;
   const joined = L.joinYear(member.emp_no);
-  const meta = [member.emp_no, member.rank, member.station, joined && `Joined ${joined}`, !member.active && "Inactive"].filter(Boolean).join(" · ");
+  const meta = [member.emp_no, L.rankLabel(member.rank), member.station, joined && `Joined ${joined}`, !member.active && "Inactive"].filter(Boolean).join(" · ");
   return html`<${Modal} sheet label=${member.full_name} maxWidth=${560} onClose=${onClose}>
     ${(close) => html`
       <${ModalHead} onClose=${close}>
@@ -621,11 +629,11 @@ function MemberSheet({ member, members, ranks, initialYear, initialTab, leaving,
           : html`<div class="lt-empty">No leave recorded in ${year}.</div>`}
       </div>`}
       ${tab === "allowance" && html`<div key=${"a" + year} class="lt-swap">
-        <${AllowanceForm} member=${member} peers=${peers} year=${year} promoted=${promoted}
+        <${AllowanceForm} member=${member} rankAllowance=${rankAllowance} year=${year} promoted=${promoted}
           onSaved=${() => { setPromoted(false); onChanged(); }} />
       </div>`}
       ${tab === "details" && html`<div class="lt-swap">
-        <${MemberForm} member=${member} ranks=${ranks} onDeleted=${() => { close(); onDeleted(); }}
+        <${MemberForm} member=${member} onDeleted=${() => { close(); onDeleted(); }}
           onSaved=${async (emp, newRank) => {
             await onChanged(emp);
             if (!newRank) return;
@@ -656,9 +664,7 @@ function readAllowances(typed) {
   }
   return { vals };
 }
-const emptyTyped = () => Object.fromEntries(L.KIND_KEYS.map((k) => [k, ""]));
 const typedFrom = (ent) => Object.fromEntries(KIND_LIST.map((k) => [k.key, ent?.[k.col] == null ? "" : String(ent[k.col])]));
-const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 /* "S 10 · D 20 · V 15", with – for a kind not set. */
 const allowanceText = (ent) => KIND_LIST.map((k) => `${k.letter} ${ent?.[k.col] == null ? "–" : L.fmtNum(ent[k.col])}`).join(" · ");
 
@@ -672,13 +678,13 @@ function AllowanceBoxes({ typed, setTyped }) {
   </div>`;
 }
 
-function AllowanceForm({ member, peers, year, promoted, onSaved }) {
+function AllowanceForm({ member, rankAllowance, year, promoted, onSaved }) {
   const ent = member.entitlements.find((e) => e.year === year);
   const prev = member.entitlements.find((e) => e.year === year - 1);
-  // What most others of their rank have this year: offered to new members,
-  // and after a promotion even when they already have an allowance.
-  const usual = (promoted || !ent) && peers?.length ? L.commonAllowance(peers, year) : null;
-  const same = usual && ent && KIND_LIST.every((k) => (usual[k.col] ?? null) === (ent[k.col] ?? null));
+  // Their rank's allowance (Rank allowances), offered whenever theirs differs.
+  const rank = L.rankLabel(member.rank);
+  const usual = L.hasAllowance(rankAllowance) ? rankAllowance : null;
+  const same = usual && ent && L.sameAllowance(usual, ent);
   const [typed, setTyped] = useState(() => typedFrom(ent));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -700,16 +706,16 @@ function AllowanceForm({ member, peers, year, promoted, onSaved }) {
     }
   };
   const chip = usual && !same && html`<button type="button" class="lt-chip-btn" onClick=${() => setTyped(typedFrom(usual))}>
-    Use the usual ${member.rank} allowance for ${year}: <b class="mono">${allowanceText(usual)}</b>
+    Use the ${rank} allowance: <b class="mono">${allowanceText(usual)}</b>
   </button>`;
   return html`<form onSubmit=${save} novalidate>
     ${promoted && html`<p class="lt-promo" role="status">
-      <b>New rank: ${member.rank}.</b>${" "}
+      <b>New rank: ${rank.endsWith(".") ? rank : `${rank}.`}</b>${" "}
       ${!usual
-        ? `No other ${member.rank} has a ${year} allowance yet, so type theirs below.`
+        ? `No ${rank} allowance is set yet. Add it under Rank allowances, or type theirs below.`
         : same
-          ? `Their ${year} allowance already matches the usual ${member.rank} one.`
-          : html`They have <b class="mono">${ent ? allowanceText(ent) : "none set"}</b> for ${year}. Use the usual one below, add any days they carried forward, then save.`}
+          ? `Their ${year} allowance already matches the ${rank} allowance.`
+          : html`They have <b class="mono">${ent ? allowanceText(ent) : "none set"}</b> for ${year}. Use the ${rank} allowance below, add any days they carried forward, then save.`}
     </p>`}
     ${promoted && chip}
     <${AllowanceBoxes} typed=${typed} setTyped=${setTyped} />
@@ -723,10 +729,10 @@ function AllowanceForm({ member, peers, year, promoted, onSaved }) {
   </form>`;
 }
 
-function MemberForm({ member, ranks, onSaved, onDeleted, onCancel }) {
+function MemberForm({ member, onSaved, onDeleted, onCancel }) {
   const [f, setF] = useState(() => ({
     // Only the digits; JFB is shown in front of the box.
-    emp_no: L.empDigits(member?.emp_no || ""), full_name: member?.full_name || "", rank: member?.rank || "", station: member?.station || "",
+    emp_no: L.empDigits(member?.emp_no || ""), full_name: member?.full_name || "", rank: L.rankLabel(member?.rank), station: member?.station || "",
     active: member ? member.active : true,
   }));
   const [busy, setBusy] = useState(false);
@@ -766,7 +772,9 @@ function MemberForm({ member, ranks, onSaved, onDeleted, onCancel }) {
   };
   const changingNo = member && L.normaliseEmpNo(f.emp_no) !== member.emp_no;
   // Ranks only change by promotion, and only the officer can change them.
-  const promoting = !!(member && f.rank.trim() && L.rankKey(f.rank) !== L.rankKey(member.rank));
+  const promoting = !!(member && f.rank && f.rank !== L.rankLabel(member.rank));
+  // A rank from before the list (or not on it) stays choosable.
+  const offList = member?.rank && !L.findRank(member.rank) ? L.rankLabel(member.rank) : "";
   const joined = L.joinYear(f.emp_no);
   const noHint = changingNo
     ? `Their leave moves to ${L.normaliseEmpNo(f.emp_no) || "the new number"}. They'll need it to check their record.`
@@ -781,10 +789,12 @@ function MemberForm({ member, ranks, onSaved, onDeleted, onCancel }) {
       <input class="lt-input" value=${f.full_name} onInput=${set("full_name")} autocomplete="off" autocapitalize="words" maxlength="120" />
     <//>
     <div class="lt-row2">
-      <${Field} label="Rank" hint=${promoting ? `Promotion: saving takes you to their ${L.currentYear()} allowance.` : null}>
-        <input class="lt-input" value=${f.rank} onInput=${set("rank")} placeholder="e.g. Firefighter" maxlength="60"
-          list="lt-rank-list" autocomplete="off" />
-        <datalist id="lt-rank-list">${(ranks || []).map((r) => html`<option key=${r.key} value=${r.label} />`)}</datalist>
+      <${Field} label="Rank" hint=${promoting ? `New rank: saving takes you to their ${L.currentYear()} allowance.` : null}>
+        <select class="lt-input" value=${f.rank} onChange=${set("rank")} aria-label="Rank">
+          <option value="">No rank</option>
+          ${L.RANKS.map((r) => html`<option key=${r.id} value=${r.abbr}>${r.abbr} (${r.name})</option>`)}
+          ${offList && html`<option value=${offList}>${offList} (not on the list)</option>`}
+        </select>
       <//>
       <${Field} label="Station"><input class="lt-input" value=${f.station} onInput=${set("station")} placeholder="e.g. Port Antonio" maxlength="60" /><//>
     </div>
@@ -888,87 +898,124 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
 }
 
 /* ---------------------------------------- one allowance for everyone */
-function BulkAllowance({ members, defaultYear, onClose, onDone }) {
-  const [year, setYear] = useState(defaultYear);
-  const [who, setWho] = useState(""); // "" everyone, "-" no rank set, else a rank
-  const [typed, setTyped] = useState(emptyTyped);
-  const [overwrite, setOverwrite] = useState(false);
-  const [busy, setBusy] = useState(false);
+/* Each rank's allowance, kept by the officer. Saving a change moves members
+   who were on the rank's old figures to the new ones (this year on); anyone
+   with their own figures is left alone. Below it, give everyone their rank's
+   allowance for a year, filling in only what they don't have yet. */
+function RankAllowances({ members, table, onClose, onSaved }) {
+  const cy = L.currentYear();
+  const active = useMemo(() => members.filter((m) => m.active), [members]);
+  const [typed, setTyped] = useState(() => Object.fromEntries(L.RANKS.map((r) => [r.id, typedFrom(table[r.id])])));
+  const [year, setYear] = useState(cy);
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const ranks = useMemo(() => L.ranksOf(members), [members]);
-  const noRank = useMemo(() => members.filter((m) => !L.rankKey(m.rank)), [members]);
-  const rank = ranks.find((r) => r.key === who);
-  const group = who === "" ? members : who === "-" ? noRank : rank?.members || [];
-  const groupName = who === "" ? "active members" : who === "-" ? "members with no rank" : `members ranked ${rank?.label}`;
-  const lastYear = L.commonAllowance(group, year - 1);
-  const { vals, error: bad } = readAllowances(typed);
-  const named = vals ? KIND_LIST.filter((k) => vals[k.key] != null) : [];
-  const rows = vals ? L.bulkRows(group, year, vals, overwrite) : [];
-  const what = andList(named.map((k) => `${L.fmtNum(vals[k.key])} ${k.short.toLowerCase()}`)) + " days";
-  const yearOpts = [L.currentYear() + 1, L.currentYear()].map((y) => ({ v: y, l: String(y) }));
   const plural = (n) => `${n} ${n === 1 ? "member" : "members"}`;
-  return html`<${Modal} label="Set allowances" maxWidth=${460} onClose=${onClose}>
-    ${(close) => {
-      const save = async (e) => {
-        e.preventDefault();
-        if (bad) return setError(bad);
-        if (!named.length) return setError("Enter days for at least one kind of leave.");
-        if (!group.length) return setError("No active members in that group.");
-        if (!rows.length)
-          return setError(overwrite
-            ? `All ${group.length} ${groupName} already have these ${year} allowances.`
-            : `All ${group.length} ${groupName} already have ${andList(named.map((k) => k.short.toLowerCase()))} set for ${year}. Switch on Replace to change them.`);
-        if (overwrite && !(await askConfirm({ title: `Replace ${year} allowances?`, body: `${plural(rows.length)} get ${what} for ${year}, replacing what's there. Kinds left empty aren't changed.`, confirmLabel: "Replace", danger: true }))) return;
-        setBusy(true);
-        setError("");
-        try {
-          await api.bulkAllowance(rows);
-          showToast(`${year} allowances set for ${plural(rows.length)}`);
-          onDone();
-          close();
-        } catch (err) {
-          setError(err.message);
-          setBusy(false);
-        }
-      };
-      return html`
-        <${ModalHead} title="Set allowances" sub="The same days for everyone, or everyone of one rank, for one year." onClose=${close} />
-        <form onSubmit=${save} novalidate>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-            <span class="label">Year</span>
-            <${SegToggle} small label="Year" value=${year} onChange=${setYear} options=${yearOpts} />
-          </div>
-          <${Field} label="Who">
-            <select class="lt-input" value=${who} onChange=${(e) => { setWho(e.currentTarget.value); setError(""); }}>
-              <option value="">All active members (${members.length})</option>
-              ${ranks.map((r) => html`<option key=${r.key} value=${r.key}>${r.label} (${r.members.length})</option>`)}
-              ${noRank.length > 0 && html`<option value="-">No rank set (${noRank.length})</option>`}
-            </select>
-          <//>
-          <${AllowanceBoxes} typed=${typed} setTyped=${(fn) => { setError(""); setTyped(fn); }} />
-          ${lastYear && html`<button type="button" class="lt-chip-btn" style="margin:-4px 0 12px" onClick=${() => { setError(""); setTyped(typedFrom(lastYear)); }}>
-            Copy what most of them had in ${year - 1}: <b class="mono">${allowanceText(lastYear)}</b>
-          </button>`}
-          <${Switch} label="Replace allowances already set" checked=${overwrite} onChange=${setOverwrite} />
-          <div class="lt-hint" style="margin:-4px 0 12px">
-            ${!named.length
-              ? "Fill in the kinds of leave to set. Empty boxes are left alone."
-              : overwrite
-                ? `${rows.length} of ${group.length} ${groupName} get ${what} for ${year}, replacing what's there.`
-                : `Fills in only what a member doesn't have for ${year} yet, so days already entered (carried forward, say) are kept. ${rows.length} of ${group.length} ${groupName} get changes.`}
-          </div>
-          ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
-          <div style="display:flex;gap:8px">
-            <button type="button" class="lt-btn" style="flex:1" onClick=${close}>Cancel</button>
-            <button type="submit" class="lt-btn is-primary" style="flex:1.4" disabled=${busy}>${busy ? html`<${Spinner} /> Saving…` : `Set for ${rows.length}`}</button>
-          </div>
-        </form>`;
-    }}
+  const people = (rows) => new Set(rows.map((r) => r.emp_no)).size;
+
+  const next = {};
+  let bad = "";
+  for (const r of L.RANKS) {
+    const { vals, error: e } = readAllowances(typed[r.id]);
+    if (e) {
+      bad ||= `${r.abbr} ${e[0].toLowerCase()}${e.slice(1)}`;
+      continue;
+    }
+    const a = Object.fromEntries(KIND_LIST.map((k) => [k.col, vals[k.key]]));
+    if (L.hasAllowance(a)) next[r.id] = a;
+  }
+  const dirty = !bad && L.RANKS.some((r) => !L.sameAllowance(table[r.id], next[r.id]));
+  const follow = { rows: [], kept: [] };
+  if (dirty)
+    for (const r of L.RANKS) {
+      const f = L.followRows(active, r.id, table[r.id], next[r.id], cy);
+      follow.rows.push(...f.rows);
+      follow.kept.push(...f.kept);
+    }
+  const fill = L.fillRows(active, table, year);
+  const count = (r) => active.filter((m) => L.findRank(m.rank)?.id === r.id).length;
+  const setBox = (id, key) => (e) => {
+    const v = e.currentTarget.value;
+    setError("");
+    setTyped((t) => ({ ...t, [id]: { ...t[id], [key]: v } }));
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (bad) return setError(bad);
+    if (!dirty) return;
+    setBusy("save");
+    setError("");
+    try {
+      await api.saveRankAllowances(next, follow.rows);
+      const n = people(follow.rows);
+      showToast(n ? `Saved. ${plural(n)} moved to the new figures` : "Rank allowances saved");
+      onSaved(next, n > 0);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const fillIn = async () => {
+    setBusy("fill");
+    setError("");
+    try {
+      await api.bulkAllowance(fill.rows);
+      showToast(`${year} allowance given to ${plural(fill.rows.length)}`);
+      onSaved(table, true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const moved = people(follow.rows);
+  return html`<${Modal} label="Rank allowances" maxWidth=${480} onClose=${onClose}>
+    ${(close) => html`
+      <${ModalHead} title="Rank allowances" sub="Days a year for each rank. New members and promotions are offered these." onClose=${close} />
+      <form onSubmit=${save} novalidate>
+        <div class="lt-ranktable">
+          <span />
+          ${KIND_LIST.map((k) => html`<span key=${k.key} class="lt-ranktable-head">${k.tab}</span>`)}
+          ${L.RANKS.map((r) => html`
+            <span key=${r.id} class="lt-ranktable-rank" title=${r.name}>${r.abbr}<small>${plural(count(r))}</small></span>
+            ${KIND_LIST.map((k) => html`<input key=${r.id + k.key} class="lt-input mono" type="number" inputmode="decimal" min="0" step="0.5"
+              placeholder="–" value=${typed[r.id][k.key]} onInput=${setBox(r.id, k.key)} aria-label=${`${r.name}, ${k.label} (days)`} />`)}`)}
+        </div>
+        <div class="lt-hint" style="margin:8px 0 12px" role="status">
+          ${!dirty
+            ? "A box left empty means no allowance of that kind for the rank."
+            : moved || follow.kept.length
+              ? `Saving moves ${plural(moved)} on the old figures to the new ones, from ${cy} on.${follow.kept.length ? ` ${plural(follow.kept.length)} with their own figures ${follow.kept.length === 1 ? "keeps" : "keep"} them.` : ""} Past years don't change.`
+              : "Nobody is on the old figures, so no member's allowance changes. Use the button below to give them out."}
+        </div>
+        ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
+        <button type="submit" class="lt-btn is-primary is-block" disabled=${!!busy || (!dirty && !bad)}>
+          ${busy === "save" ? html`<${Spinner} /> Saving…` : "Save rank allowances"}
+        </button>
+      </form>
+      <hr class="lt-divider" />
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+        <span class="label">Give them out for</span>
+        <${SegToggle} small label="Year" value=${year} onChange=${setYear} options=${[cy, cy + 1].map((y) => ({ v: y, l: String(y) }))} />
+      </div>
+      <p class="lt-hint" style="margin:0 0 12px">
+        ${fill.rows.length
+          ? `${plural(fill.rows.length)} ${fill.rows.length === 1 ? "doesn't" : "don't"} have all of their ${year} allowance yet. Only what's missing is filled in, so days already entered are kept.`
+          : `Every active member with a rank allowance has their ${year} allowance.`}
+        ${fill.noRank.length > 0 && ` ${plural(fill.noRank.length)} with no rank on the list: set theirs one by one.`}
+        ${fill.noAllowance.length > 0 && ` ${plural(fill.noAllowance.length)} in ranks with no allowance set.`}
+      </p>
+      <button type="button" class="lt-btn is-block" onClick=${fillIn} disabled=${!!busy || dirty || !fill.rows.length}>
+        ${busy === "fill" ? html`<${Spinner} /> Saving…` : dirty ? "Save the table first" : `Give ${plural(fill.rows.length)} their ${year} allowance`}
+      </button>
+    `}
   <//>`;
 }
 
 /* ------------------------------------------- import members / restore */
-function ImportDialog({ members, onClose, onDone }) {
+function ImportDialog({ members, table, onClose, onDone }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -986,16 +1033,20 @@ function ImportDialog({ members, onClose, onDone }) {
     setText(await file.text());
   };
   const plural = (n) => `${n} ${n === 1 ? "member" : "members"}`;
+  // Only into an empty table, so a backup never overwrites newer figures.
+  const restoreTable = !!(res?.rankAllowances && Object.keys(res.rankAllowances).length && table && !Object.keys(table).length);
+  const canAdd = !!(res?.add.length || restoreTable);
   return html`<${Modal} label="Import members" maxWidth=${480} onClose=${onClose}>
     ${(close) => {
       const save = async (e) => {
         e.preventDefault();
-        if (!res?.add.length) return setError("There's nobody new to add.");
+        if (!canAdd) return setError("There's nobody new to add.");
         setBusy(true);
         setError("");
         try {
-          const n = await api.importMembers(res.add);
-          showToast(`${plural(n)} added`);
+          const n = res.add.length ? await api.importMembers(res.add) : 0;
+          if (restoreTable) await api.saveRankAllowances(res.rankAllowances);
+          showToast(restoreTable ? `${plural(n)} added, and the rank allowances` : `${plural(n)} added`);
           onDone();
           close();
         } catch (err) {
@@ -1009,7 +1060,7 @@ function ImportDialog({ members, onClose, onDone }) {
         <form onSubmit=${save} novalidate>
           <p class="lt-hint" style="margin:0 0 10px">
             Copy the rows from a spreadsheet and paste them below, or choose a CSV file. Columns: employment number,
-            full name, rank, station (a heading row is fine). Members already here are skipped.
+            full name, rank, station (a heading row is fine). Ranks can be short (F/Fr.) or in full (Firefighter). Members already here are skipped.
           </p>
           <label class="lt-btn is-block" style="margin-bottom:10px">
             <${UploadIcon} /> Choose a file
@@ -1017,11 +1068,11 @@ function ImportDialog({ members, onClose, onDone }) {
           </label>
           <${Field} label="Or paste here">
             <textarea class="lt-input mono" style="min-height:120px;font-size:13px" value=${text} spellcheck=${false}
-              placeholder=${"JFB14027, Kerry-Ann Brown, Firefighter, Port Antonio"}
+              placeholder=${"JFB14027, Kerry-Ann Brown, F/Fr., Port Antonio"}
               onInput=${(e) => { setText(e.currentTarget.value); setError(""); }} />
           <//>
           ${res && html`<div class="lt-import-sum" role="status">
-            <div><b class="mono">${res.add.length}</b> to add${isBackup ? " (with their allowances and leave)" : ""}
+            <div><b class="mono">${res.add.length}</b> to add${isBackup ? " (with their allowances and leave)" : ""}${restoreTable ? ", and the rank allowances" : ""}
               ${res.skipped > 0 && html` · <b class="mono">${res.skipped}</b> already here`}
               ${res.problems.length > 0 && html` · <b class="mono" style="color:var(--warn)">${res.problems.length}</b> ${res.problems.length === 1 ? "problem" : "problems"}`}</div>
             ${res.problems.length > 0 && html`<ul>${res.problems.slice(0, 6).map((p) => html`<li>${p}</li>`)}
@@ -1030,8 +1081,8 @@ function ImportDialog({ members, onClose, onDone }) {
           ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
           <div style="display:flex;gap:8px">
             <button type="button" class="lt-btn" style="flex:1" onClick=${close}>Cancel</button>
-            <button type="submit" class="lt-btn is-primary" style="flex:1.4" disabled=${busy || !res?.add.length}>
-              ${busy ? html`<${Spinner} /> Adding…` : res?.add.length ? `Add ${plural(res.add.length)}` : "Add"}
+            <button type="submit" class="lt-btn is-primary" style="flex:1.4" disabled=${busy || !canAdd}>
+              ${busy ? html`<${Spinner} /> Adding…` : res?.add.length ? `Add ${plural(res.add.length)}` : restoreTable ? "Restore rank allowances" : "Add"}
             </button>
           </div>
         </form>`;
@@ -1048,11 +1099,11 @@ function saveFile(name, type, text) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
-function DownloadDialog({ members, onClose }) {
+function DownloadDialog({ members, table, onClose }) {
   const stamp = L.todayISO();
   const backup = () => {
     saveFile(`leave-tracker-backup-${stamp}.json`, "application/json",
-      JSON.stringify({ app: "Leave Tracker", version: VERSION, exported_at: new Date().toISOString(), members }, null, 1));
+      JSON.stringify({ app: "Leave Tracker", version: VERSION, exported_at: new Date().toISOString(), rank_allowances: table || undefined, members }, null, 1));
     showToast("Backup downloaded");
   };
   const leave = () => {
@@ -1064,7 +1115,7 @@ function DownloadDialog({ members, onClose }) {
       <${ModalHead} title="Download" sub=${`All ${members.length} members, as they are now.`} onClose=${close} />
       <button type="button" class="lt-btn is-primary is-block" onClick=${backup}><${DownloadIcon} /> Backup of everything</button>
       <p class="lt-hint" style="margin:6px 2px 16px">
-        Members, allowances and leave in one file. Keep it somewhere safe (Files, iCloud Drive).
+        Members, allowances, leave and the rank allowances in one file. Keep it somewhere safe (Files, iCloud Drive).
         To restore, choose it under <b>Import members</b>; anyone missing is put back.
       </p>
       <button type="button" class="lt-btn is-block" onClick=${leave}><${DownloadIcon} /> All leave as a spreadsheet</button>

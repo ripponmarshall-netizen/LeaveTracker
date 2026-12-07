@@ -3,7 +3,7 @@
    Firestore (rules: firebase/firestore.rules). Without it the app runs a
    demo on this device only (made-up members, kept in localStorage), so it
    can be tried before Firebase is set up. */
-import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS } from "./logic.js";
+import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
 const FB = cfg.firebase || {};
@@ -105,7 +105,7 @@ function fb() {
         F.connectAuthEmulator(auth, `http://${cfg.emulatorHost}:9099`, { disableWarnings: true });
         F.connectFirestoreEmulator(db, cfg.emulatorHost, 8080);
       }
-      return { F, auth, db, member: (empNo) => F.doc(db, "members", empNo) };
+      return { F, auth, db, member: (empNo) => F.doc(db, "members", empNo), rankDoc: () => F.doc(db, "settings", "allowances") };
     },
     () => {
       fbP = null;
@@ -215,6 +215,26 @@ const firebaseBackend = {
     const { F, member } = await fb();
     await F.updateDoc(member(empNo), new F.FieldPath("entries", id), F.deleteField(), "updated_at", F.serverTimestamp());
   },
+  /* Each rank's allowance: { rankId: { sick_days, dept_days, vac_days } }. */
+  async getRankAllowances() {
+    const { F, rankDoc } = await fb();
+    const snap = await F.getDoc(rankDoc());
+    return snap.exists() ? readRankTable(snap.data().ranks) : {};
+  },
+  /* Save the table, and in the same go any members' allowances that follow
+     it (rows from logic.followRows / fillRows). */
+  async saveRankAllowances(table, rows = []) {
+    const { F, db, rankDoc, member } = await fb();
+    let first = true;
+    for (let i = 0; first || i < rows.length; i += BATCH - 1) {
+      const b = F.writeBatch(db);
+      if (first) b.set(rankDoc(), { ranks: table, updated_at: F.serverTimestamp() });
+      first = false;
+      for (const r of rows.slice(i, i + BATCH - 1))
+        b.update(member(r.emp_no), new F.FieldPath("entitlements", String(r.year)), allowanceCols(r), "updated_at", F.serverTimestamp());
+      await b.commit();
+    }
+  },
   /* Add many new members (from a CSV, or a backup with their allowances and
      leave). If any number already exists, the rules refuse the batch it's
      in and nothing in that batch is saved. */
@@ -240,8 +260,15 @@ const firebaseBackend = {
   },
 };
 
+/* The stored rank table, keeping only ranks still on the list. */
+function readRankTable(t) {
+  const known = Object.fromEntries(Object.entries(t || {}).filter(([id]) => RANKS.some((r) => r.id === id)));
+  return checkRankTable(known) || {};
+}
+
 /* ================================================================ demo */
-const DEMO_KEY = "lt:demo:v2"; // v2: JFB numbers and vacation leave
+const DEMO_KEY = "lt:demo:v3"; // v3: the Brigade's ranks
+const DEMO_RANKS_KEY = "lt:demo:v3:ranks";
 const SESSION_KEY = "lt:demo:session";
 const wait = (ms = 350) => new Promise((r) => setTimeout(r, ms));
 const uid = newId;
@@ -253,7 +280,7 @@ function seed() {
   const e = (kind, a, b, days, certified = false, note = "") => ({ id: uid(), kind, start_date: a, end_date: b, days, certified, note });
   const ent = (year, sick_days, dept_days, vac_days) => ({ year, sick_days, dept_days, vac_days });
   return [
-    { emp_no: "JFB12034", full_name: "Kerry-Ann Brown", rank: "Firefighter", station: "Port Antonio", updated_at: ago(2),
+    { emp_no: "JFB12034", full_name: "Kerry-Ann Brown", rank: "F/Fr.", station: "Port Antonio", updated_at: ago(2),
       entitlements: [ent(y, 10, 20, 15), ent(y - 1, 10, 20, 15)],
       entries: [
         e("sick", d(y, 2, 9), d(y, 2, 11), 3, true, "Medical certificate received."),
@@ -266,13 +293,13 @@ function seed() {
         e("vacation", d(y - 1, 12, 14), d(y - 1, 12, 23), 8),
       ] },
     { emp_no: "JFB19015", full_name: "Damion Campbell", rank: "L/Cpl.", station: "Port Antonio", updated_at: ago(9),
-      entitlements: [ent(y, 10, 20, 15)],
+      entitlements: [ent(y, 10, 20, 18)],
       entries: [e("departmental", d(y, 7, 6), d(y, 7, 24), 15), e("sick", d(y, 3, 17), d(y, 3, 17), 0.5, false, "Half day.")] },
-    { emp_no: "JFB21056", full_name: "Tashana Williams", rank: "Firefighter", station: "Buff Bay", updated_at: ago(60),
+    { emp_no: "JFB21056", full_name: "Tashana Williams", rank: "F/Fr.", station: "Buff Bay", updated_at: ago(60),
       entitlements: [ent(y, 10, 20, null)],
       entries: [e("sick", d(y, 1, 12), d(y, 1, 20), 9, true), e("sick", d(y, 5, 4), d(y, 5, 6), 3, true)] },
-    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Cpl.", station: "Buff Bay", updated_at: ago(0),
-      entitlements: [ent(y, 10, 24, 20)], entries: [] },
+    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "D/O.", station: "Buff Bay", updated_at: ago(0),
+      entitlements: [ent(y, 10, 24, 28)], entries: [] },
     { emp_no: "JFB05102", full_name: "Shanique Reid", rank: "Sgt.", station: "Port Antonio", updated_at: ago(21),
       entitlements: [ent(y, 10, 24, 25)],
       entries: [
@@ -281,6 +308,13 @@ function seed() {
       ] },
   ].map((m) => ({ active: true, ...m }));
 }
+// Made-up numbers for the demo only.
+const DEMO_RANKS = {
+  ffr: { sick_days: 10, dept_days: 20, vac_days: 15 },
+  lcpl: { sick_days: 10, dept_days: 20, vac_days: 18 },
+  sgt: { sick_days: 10, dept_days: 24, vac_days: 25 },
+  do: { sick_days: 10, dept_days: 24, vac_days: 28 },
+};
 function load() {
   try {
     const v = JSON.parse(localStorage.getItem(DEMO_KEY));
@@ -420,9 +454,22 @@ const demoBackend = {
     save(list);
     return rows.length;
   },
+  async getRankAllowances() {
+    try {
+      const t = JSON.parse(localStorage.getItem(DEMO_RANKS_KEY));
+      if (t && typeof t === "object") return readRankTable(t);
+    } catch {}
+    return readRankTable(DEMO_RANKS);
+  },
+  async saveRankAllowances(table, rows = []) {
+    await wait(300);
+    localStorage.setItem(DEMO_RANKS_KEY, JSON.stringify(table));
+    if (rows.length) await demoBackend.bulkAllowance(rows);
+  },
   /* Demo only: put the made-up members back. */
   async reset() {
     localStorage.removeItem(DEMO_KEY);
+    localStorage.removeItem(DEMO_RANKS_KEY);
   },
 };
 

@@ -559,6 +559,42 @@ a:focus-visible {
 .lt-promo b.mono {
   white-space: nowrap;
 }
+/* Rank allowances: a rank per row, a box per kind of leave. */
+.lt-ranktable {
+  display: grid;
+  grid-template-columns: minmax(72px, 0.9fr) repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  align-items: center;
+}
+.lt-ranktable-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-faint);
+  text-align: center;
+}
+.lt-ranktable-rank {
+  display: grid;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.lt-ranktable-rank small {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+.lt-ranktable .lt-input {
+  text-align: center;
+  padding-left: 4px;
+  padding-right: 4px;
+  min-width: 0;
+}
+.lt-divider {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 18px 0 14px;
+}
 /* Drop-down menus look like the other fields, with a chevron. */
 select.lt-input {
   padding-right: 38px;

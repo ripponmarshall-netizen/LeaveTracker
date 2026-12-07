@@ -10,7 +10,7 @@ rules_version = '2';
 //     an inactive member, or change anything. A wrong number and an
 //     inactive member look the same: "permission denied".
 //   • The leave officer (a signed-in user with a document in /admins):
-//     can read and change every member.
+//     can read and change every member, and each rank's allowance.
 //   • Anyone else who signs in: nothing more than the public.
 //
 // A member's whole document is shown to that member, so never store
@@ -20,6 +20,8 @@ rules_version = '2';
 //   emp_no, full_name, rank, station, active, created_at, updated_at,
 //   entitlements: { "2026": { sick_days, dept_days, vac_days }, … },
 //   entries:      { "<id>": { kind, start_date, end_date, days, certified, note }, … }
+// One more document, settings/allowances, only for the officer:
+//   ranks: { "ffr": { sick_days, dept_days, vac_days }, … }, updated_at
 // updated_at must be the time of the write, so "last updated" moves on
 // every change. The app checks each leave entry and allowance before
 // saving; these rules check who may write and the record's outline.
@@ -62,6 +64,17 @@ service cloud.firestore {
       allow update: if isAdmin() && validMember(empNo)
         && request.resource.data.created_at == resource.data.created_at;
       allow delete: if isAdmin();
+    }
+
+    // Each rank's yearly allowance, kept by the officer. Members never read
+    // it: their own allowance is saved on their record.
+    match /settings/allowances {
+      allow get: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['ranks', 'updated_at'])
+        && request.resource.data.ranks is map
+        && request.resource.data.ranks.size() <= 30
+        && request.resource.data.updated_at == request.time;
     }
 
     // The leave officer(s): add one in the console (see README). The app

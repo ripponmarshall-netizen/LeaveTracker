@@ -206,54 +206,97 @@ export function initials(name) {
 }
 
 /* ----- ranks ----- */
-/* Ranks are typed by the officer, so "Cpl.", "cpl" and " Cpl " count as one. */
-export function rankKey(r) {
-  return String(r ?? "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/\.$/, "")
-    .toLowerCase();
+/* The Brigade's ranks, lowest first. `abbr` is what a member's record
+   holds and shows; `id` files each rank's allowance and must never change.
+   To add a rank, add a line in its place. */
+export const RANKS = [
+  { id: "ffr", abbr: "F/Fr.", name: "Firefighter" },
+  { id: "lcpl", abbr: "L/Cpl.", name: "Lance Corporal" },
+  { id: "sgt", abbr: "Sgt.", name: "Sergeant" },
+  { id: "do", abbr: "D/O.", name: "District Officer" },
+  { id: "asupt", abbr: "Asst. Supt.", name: "Assistant Superintendent" },
+  { id: "supt", abbr: "Supt.", name: "Superintendent" },
+];
+const squash = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+/* Typed or imported text → one of RANKS, or null. Takes the short form or
+   the full name, whatever the case, spacing or dots: "F/Fr.", "FFR",
+   "firefighter", "Lance Corporal", "Asst Supt". */
+export function findRank(text) {
+  const s = squash(text);
+  if (!s) return null;
+  return RANKS.find((r) => r.id === s || squash(r.abbr) === s || squash(r.name) === s) || null;
 }
-/* The ranks in use, A–Z, each with its members and the spelling most of
-   them have. Members with no rank aren't in any group. */
-export function ranksOf(members) {
-  const groups = new Map();
-  for (const m of members || []) {
-    const key = rankKey(m.rank);
-    if (!key) continue;
-    if (!groups.has(key)) groups.set(key, { key, spellings: new Map(), members: [] });
-    const g = groups.get(key);
-    const spelt = String(m.rank).trim().replace(/\s+/g, " ");
-    g.spellings.set(spelt, (g.spellings.get(spelt) || 0) + 1);
-    g.members.push(m);
-  }
-  return [...groups.values()]
-    .map((g) => ({ key: g.key, label: [...g.spellings].sort((a, b) => b[1] - a[1])[0][0], members: g.members }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+/* How a member's rank is shown: the short form of a listed rank, or the
+   text as it was typed for anything else. */
+export function rankLabel(text) {
+  return findRank(text)?.abbr || String(text ?? "").trim();
 }
-/* The allowance most of these members have for `year`, e.g. what most
-   Firefighters get, or null if none of them has one. Ties go to the first. */
-export function commonAllowance(members, year) {
-  const seen = new Map();
+
+/* ----- allowances by rank -----
+   The officer keeps one allowance per rank ({ rankId: { sick_days,
+   dept_days, vac_days } }). Members' own allowances are still saved on
+   their records, per year, so each one can differ (days carried forward). */
+const COLS = KIND_KEYS.map((k) => KINDS[k].col);
+const pickCols = (a) => Object.fromEntries(COLS.map((c) => [c, a?.[c] ?? null]));
+export function sameAllowance(a, b) {
+  return COLS.every((c) => (a?.[c] ?? null) === (b?.[c] ?? null));
+}
+export function hasAllowance(a) {
+  return COLS.some((c) => a?.[c] != null);
+}
+/* Give members their rank's allowance for `year`, filling in only what
+   they don't have yet, so days already entered (carried forward) are kept.
+   Also says who couldn't get one: no rank on the list, or no allowance set
+   for their rank. */
+export function fillRows(members, table, year) {
+  const out = { rows: [], noRank: [], noAllowance: [] };
   for (const m of members || []) {
-    const ent = (m.entitlements || []).find((e) => +e.year === +year);
-    if (!ent) continue;
-    const vals = Object.fromEntries(KIND_KEYS.map((k) => [KINDS[k].col, ent[KINDS[k].col] ?? null]));
-    if (Object.values(vals).every((v) => v == null)) continue;
-    const key = JSON.stringify(vals);
-    if (!seen.has(key)) seen.set(key, { vals, count: 0 });
-    seen.get(key).count++;
+    const r = findRank(m.rank);
+    if (!r) out.noRank.push(m);
+    else if (!hasAllowance(table?.[r.id])) out.noAllowance.push(m);
+    else {
+      const vals = Object.fromEntries(KIND_KEYS.map((k) => [k, table[r.id][KINDS[k].col] ?? null]));
+      out.rows.push(...bulkRows([m], year, vals, false));
+    }
   }
-  let best = null;
-  for (const v of seen.values()) if (!best || v.count > best.count) best = v;
-  return best && { ...best.vals, count: best.count };
+  return out;
+}
+/* When a rank's allowance changes from `before` to `after`: members of that
+   rank who have exactly `before` for `fromYear` or later move to `after`.
+   Anyone with their own figures (`kept`) is left alone, as are past years. */
+export function followRows(members, rankId, before, after, fromYear) {
+  const out = { rows: [], kept: [] };
+  if (!hasAllowance(before) || !hasAllowance(after) || sameAllowance(before, after)) return out;
+  for (const m of members || []) {
+    if (findRank(m.rank)?.id !== rankId) continue;
+    let own = false;
+    for (const e of m.entitlements || []) {
+      if (+e.year < +fromYear) continue;
+      if (sameAllowance(e, before)) out.rows.push({ emp_no: m.emp_no, year: +e.year, ...pickCols(after) });
+      else own = true;
+    }
+    if (own) out.kept.push(m);
+  }
+  return out;
+}
+/* A table of rank allowances from a backup or the database: only listed
+   ranks, only whole or half days from 0 to 366. Null if anything's wrong. */
+export function checkRankTable(t) {
+  if (t == null || typeof t !== "object" || Array.isArray(t)) return null;
+  const out = {};
+  for (const [id, a] of Object.entries(t)) {
+    if (!RANKS.some((r) => r.id === id) || a == null || typeof a !== "object") return null;
+    if (!COLS.every((c) => a[c] == null || (typeof a[c] === "number" && a[c] >= 0 && a[c] <= 366 && roundHalf(a[c]) === a[c]))) return null;
+    if (hasAllowance(a)) out[id] = pickCols(a);
+  }
+  return out;
 }
 
 /* Members matching a search box: name, employment number, rank or station. */
 export function matches(member, q) {
   const s = String(q || "").trim().toLowerCase();
   if (!s) return true;
-  return [member.full_name, member.emp_no, member.rank, member.station]
+  return [member.full_name, member.emp_no, member.rank, findRank(member.rank)?.name, member.station]
     .filter(Boolean)
     .some((v) => String(v).toLowerCase().includes(s));
 }
@@ -311,10 +354,12 @@ export function membersFromCsv(text, existing = []) {
   rows.slice(hasHead ? 1 : 0).forEach((r, i) => {
     const line = i + (hasHead ? 2 : 1);
     const get = (k) => (col[k] >= 0 ? String(r[col[k]] ?? "").trim().replace(/\s+/g, " ") : "");
-    const emp_no = normaliseEmpNo(get("emp_no")), full_name = get("full_name"), rank = get("rank"), station = get("station");
+    const emp_no = normaliseEmpNo(get("emp_no")), full_name = get("full_name"), station = get("station");
+    const rank = rankLabel(get("rank"));
     let bad = "";
     if (!isValidEmpNo(emp_no)) bad = `“${get("emp_no")}” isn't JFB and 5 digits.`;
     else if (!full_name) bad = "no name.";
+    else if (rank && !findRank(rank)) bad = `rank “${rank}” isn't on the list: ${RANKS.map((r) => r.abbr).join(", ")}`;
     else if (full_name.length > 120 || rank.length > 60 || station.length > 60) bad = "a name, rank or station is too long.";
     else if (seen.has(emp_no)) bad = `${emp_no} is in the list twice.`;
     if (bad) return out.problems.push(`Line ${line}: ${bad}`);
@@ -328,7 +373,7 @@ export function membersFromCsv(text, existing = []) {
 /* A backup made by "Download" → the members in it that aren't in
    `existing`, with their allowances and leave, checked. */
 export function membersFromBackup(text, existing = []) {
-  const out = { add: [], skipped: 0, problems: [] };
+  const out = { add: [], skipped: 0, problems: [], rankAllowances: null };
   let data;
   try {
     data = JSON.parse(text);
@@ -340,6 +385,10 @@ export function membersFromBackup(text, existing = []) {
   if (!list) {
     out.problems.push("This isn't a Leave Tracker backup.");
     return out;
+  }
+  if (data.rank_allowances != null) {
+    out.rankAllowances = checkRankTable(data.rank_allowances);
+    if (!out.rankAllowances) out.problems.push("The rank allowances in this backup aren't right, so they won't be restored.");
   }
   const have = new Set(existing), seen = new Set();
   const day = (v) => v == null || (typeof v === "number" && v >= 0 && v <= 366 && roundHalf(v) === v);
@@ -359,7 +408,7 @@ export function membersFromBackup(text, existing = []) {
     out.add.push({
       emp_no,
       full_name: String(m.full_name).trim(),
-      rank: String(m.rank || "").trim(),
+      rank: rankLabel(m.rank),
       station: String(m.station || "").trim(),
       active: m.active !== false,
       entitlements,
