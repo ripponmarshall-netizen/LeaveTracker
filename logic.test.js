@@ -13,12 +13,27 @@ const t = (name, fn) => {
   }
 };
 
-t("normalise employment numbers", () => {
-  assert.equal(L.normaliseEmpNo(" 12 345 "), "12345");
-  assert.equal(L.normaliseEmpNo("jfb-0042"), "JFB-0042");
-  assert.ok(L.isValidEmpNo("1234"));
+t("employment numbers: JFB, year joined, number", () => {
+  assert.equal(L.normaliseEmpNo(" jfb 14027 "), "JFB14027");
+  assert.equal(L.normaliseEmpNo("JFB-14027"), "JFB14027");
+  assert.equal(L.normaliseEmpNo("14027"), "JFB14027"); // JFB added when only digits typed
+  assert.equal(L.normaliseEmpNo(""), "");
+  assert.ok(L.isValidEmpNo("JFB14027"));
+  assert.ok(L.isValidEmpNo("14027"));
+  assert.ok(L.isValidEmpNo("JFB161"));
   assert.ok(!L.isValidEmpNo(""));
-  assert.ok(!L.isValidEmpNo("12;drop"));
+  assert.ok(!L.isValidEmpNo("JFB14")); // year but no number
+  assert.ok(!L.isValidEmpNo("JFB1402723")); // too long
+  assert.ok(!L.isValidEmpNo("ABC14027"));
+  assert.ok(!L.isValidEmpNo("JFB14;drop"));
+  assert.equal(L.empDigits("JFB14027"), "14027");
+  assert.equal(L.empDigits("14027"), "14027");
+  const now = new Date("2026-06-01T12:00:00Z");
+  assert.equal(L.joinYear("JFB14027", now), 2014);
+  assert.equal(L.joinYear("JFB26004", now), 2026);
+  assert.equal(L.joinYear("JFB98012", now), 1998);
+  assert.equal(L.joinYear("1234", now), 2012); // read as JFB1234
+  assert.equal(L.joinYear("JFB12", now), null);
 });
 
 t("dates", () => {
@@ -40,8 +55,8 @@ t("today in Jamaica, not UTC", () => {
 
 const rec = {
   entitlements: [
-    { year: 2026, sick_days: 10, dept_days: 20 },
-    { year: 2025, sick_days: 10, dept_days: 18 },
+    { year: 2026, sick_days: 10, dept_days: 20, vac_days: 15 },
+    { year: 2025, sick_days: 10, dept_days: 18, vac_days: null },
   ],
   entries: [
     { id: "a", kind: "sick", start_date: "2026-03-05", end_date: "2026-03-07", days: 3 },
@@ -49,6 +64,8 @@ const rec = {
     { id: "c", kind: "sick", start_date: "2026-11-02", end_date: "2026-11-02", days: 0.5 },
     { id: "d", kind: "sick", start_date: "2025-12-30", end_date: "2026-01-02", days: 4 },
     { id: "e", kind: "departmental", start_date: "2024-05-01", end_date: "2024-05-20", days: 15 },
+    { id: "f", kind: "vacation", start_date: "2026-08-03", end_date: "2026-08-14", days: 10 },
+    { id: "g", kind: "vacation", start_date: "2025-04-07", end_date: "2025-04-09", days: 3 },
   ],
 };
 
@@ -59,9 +76,23 @@ t("summarise a year", () => {
   assert.equal(s.sick.allowed, 10);
   assert.equal(s.departmental.taken, 8);
   assert.equal(s.departmental.left, 12);
-  assert.equal(s.entries.length, 3);
-  assert.deepEqual(s.entries.map((e) => e.id), ["c", "b", "a"]); // newest first
+  assert.equal(s.vacation.allowed, 15);
+  assert.equal(s.vacation.taken, 10);
+  assert.equal(s.vacation.left, 5);
+  assert.equal(s.entries.length, 4);
+  assert.deepEqual(s.entries.map((e) => e.id), ["c", "f", "b", "a"]); // newest first
   assert.equal(s.sick.count, 2);
+  assert.deepEqual(s.kinds.map((b) => b.kind), ["sick", "departmental", "vacation"]);
+});
+
+t("one kind with no allowance set, the others set", () => {
+  const s = L.summarise(rec, 2025);
+  assert.equal(s.vacation.allowed, null);
+  assert.equal(s.vacation.left, null);
+  assert.equal(s.vacation.taken, 3);
+  assert.equal(s.vacation.used, 1);
+  assert.ok(!s.vacation.over);
+  assert.equal(s.departmental.allowed, 18);
 });
 
 t("leave counts toward the year it starts in", () => {
@@ -81,7 +112,7 @@ t("no allowance set: taken only, nothing left to show", () => {
 });
 
 t("over the allowance", () => {
-  const s = L.summarise({ entitlements: [{ year: 2026, sick_days: 2, dept_days: 0 }], entries: rec.entries }, 2026);
+  const s = L.summarise({ entitlements: [{ year: 2026, sick_days: 2, dept_days: 0, vac_days: 15 }], entries: rec.entries }, 2026);
   assert.equal(s.sick.left, -1.5);
   assert.ok(s.sick.over);
   assert.equal(s.sick.used, 1);
@@ -123,10 +154,35 @@ t("updated stamp in Jamaica time", () => {
   assert.ok(L.isStale("2026-10-01T13:00:00Z", now));
 });
 
+t("allowances for many members at once", () => {
+  const members = [
+    { emp_no: "JFB14027", entitlements: [{ year: 2026, sick_days: 10, dept_days: 24, vac_days: null }] }, // carried-forward dept
+    { emp_no: "JFB18007", entitlements: [] },
+    { emp_no: "JFB12034", entitlements: [{ year: 2026, sick_days: 10, dept_days: 20, vac_days: 15 }] },
+  ];
+  // Only vacation typed, fill in blanks: the first two get it, the third is already set.
+  let rows = L.bulkRows(members, 2026, { sick: null, departmental: null, vacation: 15 }, false);
+  assert.deepEqual(rows, [
+    { emp_no: "JFB14027", year: 2026, sick_days: 10, dept_days: 24, vac_days: 15 },
+    { emp_no: "JFB18007", year: 2026, sick_days: null, dept_days: null, vac_days: 15 },
+  ]);
+  // All three, fill in blanks: carried-forward 24 survives.
+  rows = L.bulkRows(members, 2026, { sick: 10, departmental: 20, vacation: 15 }, false);
+  assert.equal(rows.find((r) => r.emp_no === "JFB14027").dept_days, 24);
+  assert.equal(rows.length, 2);
+  // Replace: overwrites, but members already on those numbers are left out.
+  rows = L.bulkRows(members, 2026, { sick: 10, departmental: 20, vacation: 15 }, true);
+  assert.deepEqual(rows.map((r) => r.emp_no), ["JFB14027", "JFB18007"]);
+  assert.equal(rows[0].dept_days, 20);
+  // Nothing typed: nothing to do.
+  assert.deepEqual(L.bulkRows(members, 2026, { sick: null, departmental: null, vacation: null }, true), []);
+});
+
 t("search", () => {
-  const m = { full_name: "Kerry-Ann Brown", emp_no: "4521", rank: "Firefighter", station: "Port Antonio" };
+  const m = { full_name: "Kerry-Ann Brown", emp_no: "JFB14027", rank: "Firefighter", station: "Port Antonio" };
   assert.ok(L.matches(m, "brown"));
-  assert.ok(L.matches(m, "452"));
+  assert.ok(L.matches(m, "14027"));
+  assert.ok(L.matches(m, "jfb14"));
   assert.ok(L.matches(m, "antonio"));
   assert.ok(L.matches(m, ""));
   assert.ok(!L.matches(m, "buff bay"));
@@ -135,7 +191,8 @@ t("search", () => {
 t("checking a leave entry", () => {
   const ok = { kind: "sick", start_date: "2026-03-05", end_date: "2026-03-07", days: 3 };
   assert.equal(L.checkEntry(ok), "");
-  assert.match(L.checkEntry({ ...ok, kind: "vacation" }), /sick or departmental/);
+  assert.equal(L.checkEntry({ ...ok, kind: "vacation" }), "");
+  assert.match(L.checkEntry({ ...ok, kind: "maternity" }), /sick, departmental or vacation/);
   assert.match(L.checkEntry({ ...ok, end_date: "2026-03-01" }), /before the first/);
   assert.match(L.checkEntry({ ...ok, days: 0 }), /more than 0/);
   assert.match(L.checkEntry({ ...ok, days: 1.3 }), /half days/);

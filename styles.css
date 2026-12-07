@@ -33,6 +33,7 @@
   /* Leave types. */
   --sick: #ff453a;
   --dept: #0a84ff;
+  --vac: #bf5af2;
   /* Gray fills (segmented controls, plain buttons) and the switch. */
   --fill: rgba(118, 118, 128, 0.24);
   --seg-pill: #636366;
@@ -244,6 +245,7 @@
   --chip-ink: #ffffff;
   --sick: #d70015;
   --dept: #0071e3;
+  --vac: #8944ab;
   --fill: rgba(118, 118, 128, 0.12);
   --seg-pill: #ffffff;
   --switch-on: #34c759;
@@ -578,6 +580,11 @@ textarea.lt-input {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
 }
+.lt-row3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
 .lt-hint {
   font-size: 12.5px;
   color: var(--ink-faint);
@@ -605,6 +612,60 @@ textarea.lt-input {
   letter-spacing: 0;
   font-size: 17px;
 }
+/* Employment numbers: JFB is printed in front of the box and only the
+   digits are typed. The frame is on the wrapper so the two read as one. */
+.lt-empwrap {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-2);
+  cursor: text;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.lt-empwrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent);
+}
+.lt-empprefix {
+  display: flex;
+  align-items: center;
+  padding-left: 14px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.lt-empwrap .lt-input,
+.lt-empwrap .lt-input:focus {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.lt-empwrap .lt-input {
+  padding-left: 1px;
+}
+/* The big one on the lookup card: "JFB 14027" centred as one number. */
+.lt-empwrap.is-big {
+  justify-content: center;
+  border-radius: 16px;
+  min-height: 60px;
+}
+.lt-empwrap.is-big .lt-empprefix {
+  padding-left: 0;
+  font-size: 26px;
+  letter-spacing: 0.06em;
+}
+.lt-empwrap.is-big .lt-empno {
+  flex: 0 0 auto;
+  width: calc(6.6ch + 0.5em);
+  text-align: left;
+  border-radius: 0;
+}
+
 /* A wrong number: the box shakes its head. */
 .lt-shake {
   animation: ltShake 0.5s var(--ease-snappy);
@@ -746,11 +807,13 @@ textarea.lt-input {
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--warn) 18%, transparent);
 }
 
-/* Balance tiles: what's left, big, with a ring for how much is used. */
+/* Balance tiles: what's left, big, with a ring for how much is used.
+   On phones each kind is a row (ring · name and use · days left); from
+   520px wide they sit three across as tiles. */
 .lt-balances {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
 }
 .lt-balance {
   --tone: var(--sick);
@@ -767,6 +830,9 @@ textarea.lt-input {
 }
 .lt-balance.is-dept {
   --tone: var(--dept);
+}
+.lt-balance.is-vac {
+  --tone: var(--vac);
 }
 .lt-balance-top {
   display: flex;
@@ -857,6 +923,9 @@ textarea.lt-input {
 .lt-entry-mark.is-dept {
   --tone: var(--dept);
 }
+.lt-entry-mark.is-vac {
+  --tone: var(--vac);
+}
 .lt-entry-main {
   flex: 1;
   min-width: 0;
@@ -927,8 +996,17 @@ button.lt-entry {
 /* ----- admin ----- */
 .lt-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.lt-stat.is-sick .lt-stat-num {
+  color: var(--sick);
+}
+.lt-stat.is-dept .lt-stat-num {
+  color: var(--dept);
+}
+.lt-stat.is-vac .lt-stat-num {
+  color: var(--vac);
 }
 .lt-stat {
   padding: 12px 10px;
@@ -1008,7 +1086,7 @@ button.lt-entry {
 }
 .lt-pill {
   --tone: var(--sick);
-  min-width: 42px;
+  min-width: 36px;
   padding: 4px 7px;
   border-radius: 8px;
   text-align: center;
@@ -1019,6 +1097,9 @@ button.lt-entry {
 }
 .lt-pill.is-dept {
   --tone: var(--dept);
+}
+.lt-pill.is-vac {
+  --tone: var(--vac);
 }
 .lt-pill.is-over {
   --tone: var(--warn);
@@ -1681,6 +1762,63 @@ a.lt-icon-btn:active {
 }
 .lt-balance.is-compact .lt-balance-foot {
   margin-top: 8px;
+}
+@media (max-width: 519.98px) {
+  .lt-balance,
+  .lt-balance.is-compact {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "ring name big"
+      "ring foot unit";
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 1px;
+    padding: 12px 14px;
+  }
+  .lt-balance-top {
+    display: contents;
+  }
+  .lt-balance .lt-ring {
+    grid-area: ring;
+  }
+  .lt-balance-name {
+    grid-area: name;
+    align-self: end;
+    font-size: 14px;
+  }
+  .lt-balance-foot,
+  .lt-balance.is-compact .lt-balance-foot {
+    grid-area: foot;
+    align-self: start;
+    margin-top: 0;
+  }
+  .lt-balance-big,
+  .lt-balance.is-compact .lt-balance-big {
+    grid-area: big;
+    align-self: end;
+    justify-self: end;
+    margin-top: 0;
+    font-size: 30px;
+  }
+  .lt-balance.is-compact .lt-balance-big {
+    font-size: 26px;
+  }
+  .lt-balance-unit {
+    grid-area: unit;
+    align-self: start;
+    justify-self: end;
+    margin-top: 0;
+    white-space: nowrap;
+  }
+}
+@media (min-width: 520px) {
+  .lt-balances {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .lt-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 /* iOS draws an empty date box shorter than the others and centres its text. */
 input[type="date"].lt-input {

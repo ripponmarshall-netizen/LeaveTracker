@@ -3,7 +3,7 @@
    (see supabase/schema.sql). Without them the app runs a demo on this
    device only (made-up members, kept in localStorage), so it can be tried
    before the database is set up. */
-import { normaliseEmpNo } from "./logic.js";
+import { normaliseEmpNo, KINDS, KIND_KEYS } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
 export const DEMO = !(cfg.supabaseUrl && cfg.supabaseKey);
@@ -16,6 +16,8 @@ function friendly(err) {
   const code = err?.code || "";
   const msg = String(err?.message || err || "");
   if (code === "23505") return new AppError("That employment number is already in use.");
+  if (/employees_emp_no_check/.test(msg))
+    return new AppError("Employment numbers must be JFB, the year they joined, then their number (e.g. JFB14027). If this member has an old number, change it under Details first.");
   if (code === "23514") return new AppError("Something in the form isn't allowed. Check the numbers and dates.");
   if (code === "42501" || /row-level security/i.test(msg)) return new AppError("This account can't make changes.");
   if (/invalid login credentials/i.test(msg)) return new AppError("Wrong email or password.");
@@ -36,11 +38,12 @@ function shape(row) {
     station: row.station || "",
     active: row.active !== false,
     updated_at: row.updated_at,
-    entitlements: (row.entitlements || row.leave_entitlements || []).map((e) => ({
-      year: +e.year,
-      sick_days: Number(e.sick_days),
-      dept_days: Number(e.dept_days),
-    })),
+    // An allowance left unset stays null ("No allowance set"), not 0.
+    entitlements: (row.entitlements || row.leave_entitlements || []).map((e) => {
+      const ent = { year: +e.year };
+      for (const k of KIND_KEYS) ent[KINDS[k].col] = e[KINDS[k].col] == null ? null : Number(e[KINDS[k].col]);
+      return ent;
+    }),
     entries: (row.entries || row.leave_entries || []).map((e) => ({
       id: e.id,
       kind: e.kind,
@@ -76,7 +79,7 @@ function client() {
   });
   return clientP;
 }
-const MEMBER_SELECT = "emp_no, full_name, rank, station, active, updated_at, leave_entitlements(year, sick_days, dept_days), leave_entries(id, kind, start_date, end_date, days, certified, note)";
+const MEMBER_SELECT = "emp_no, full_name, rank, station, active, updated_at, leave_entitlements(year, sick_days, dept_days, vac_days), leave_entries(id, kind, start_date, end_date, days, certified, note)";
 
 const supabaseBackend = {
   async lookup(empNo) {
@@ -137,19 +140,19 @@ const supabaseBackend = {
     const { error } = await c.from("employees").delete().eq("emp_no", empNo);
     if (error) throw friendly(error);
   },
-  async saveAllowance(empNo, year, sick, dept) {
+  /* `days` has sick_days, dept_days and vac_days (null = not set). */
+  async saveAllowance(empNo, year, days) {
     const c = await client();
     const { error } = await c
       .from("leave_entitlements")
-      .upsert({ emp_no: empNo, year, sick_days: sick, dept_days: dept }, { onConflict: "emp_no,year" });
+      .upsert({ emp_no: empNo, year, sick_days: days.sick_days, dept_days: days.dept_days, vac_days: days.vac_days }, { onConflict: "emp_no,year" });
     if (error) throw friendly(error);
   },
-  /* Set one year's allowance for many members at once. With overwrite off,
-     members who already have an allowance for that year keep it. */
-  async bulkAllowance(empNos, year, sick, dept, overwrite) {
+  /* Save many members' allowances at once: full rows from logic.bulkRows(). */
+  async bulkAllowance(rows) {
+    if (!rows.length) return;
     const c = await client();
-    const rows = empNos.map((emp_no) => ({ emp_no, year, sick_days: sick, dept_days: dept }));
-    const { error } = await c.from("leave_entitlements").upsert(rows, { onConflict: "emp_no,year", ignoreDuplicates: !overwrite });
+    const { error } = await c.from("leave_entitlements").upsert(rows, { onConflict: "emp_no,year" });
     if (error) throw friendly(error);
   },
   async saveEntry(empNo, e) {
@@ -167,7 +170,7 @@ const supabaseBackend = {
 };
 
 /* ================================================================ demo */
-const DEMO_KEY = "lt:demo:v1";
+const DEMO_KEY = "lt:demo:v2"; // v2: JFB numbers and vacation leave
 const SESSION_KEY = "lt:demo:session";
 const wait = (ms = 350) => new Promise((r) => setTimeout(r, ms));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -177,28 +180,34 @@ function seed() {
   const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
   const d = (yr, m, day) => `${yr}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   const e = (kind, a, b, days, certified = false, note = "") => ({ id: uid(), kind, start_date: a, end_date: b, days, certified, note });
+  const ent = (year, sick_days, dept_days, vac_days) => ({ year, sick_days, dept_days, vac_days });
   return [
-    { emp_no: "1001", full_name: "Kerry-Ann Brown", rank: "Firefighter", station: "Port Antonio", updated_at: ago(2),
-      entitlements: [{ year: y, sick_days: 10, dept_days: 20 }, { year: y - 1, sick_days: 10, dept_days: 20 }],
+    { emp_no: "JFB12034", full_name: "Kerry-Ann Brown", rank: "Firefighter", station: "Port Antonio", updated_at: ago(2),
+      entitlements: [ent(y, 10, 20, 15), ent(y - 1, 10, 20, 15)],
       entries: [
         e("sick", d(y, 2, 9), d(y, 2, 11), 3, true, "Medical certificate received."),
         e("departmental", d(y, 4, 13), d(y, 4, 24), 10),
+        e("vacation", d(y, 6, 1), d(y, 6, 12), 10),
         e("sick", d(y, 9, 2), d(y, 9, 2), 1),
         e("departmental", d(y, 11, 3), d(y, 11, 7), 5),
         e("sick", d(y - 1, 6, 16), d(y - 1, 6, 19), 4, true),
         e("departmental", d(y - 1, 8, 4), d(y - 1, 8, 22), 15),
+        e("vacation", d(y - 1, 12, 14), d(y - 1, 12, 23), 8),
       ] },
-    { emp_no: "1002", full_name: "Damion Campbell", rank: "L/Cpl.", station: "Port Antonio", updated_at: ago(9),
-      entitlements: [{ year: y, sick_days: 10, dept_days: 20 }],
+    { emp_no: "JFB19015", full_name: "Damion Campbell", rank: "L/Cpl.", station: "Port Antonio", updated_at: ago(9),
+      entitlements: [ent(y, 10, 20, 15)],
       entries: [e("departmental", d(y, 7, 6), d(y, 7, 24), 15), e("sick", d(y, 3, 17), d(y, 3, 17), 0.5, false, "Half day.")] },
-    { emp_no: "1003", full_name: "Tashana Williams", rank: "Firefighter", station: "Buff Bay", updated_at: ago(60),
-      entitlements: [{ year: y, sick_days: 10, dept_days: 20 }],
+    { emp_no: "JFB21056", full_name: "Tashana Williams", rank: "Firefighter", station: "Buff Bay", updated_at: ago(60),
+      entitlements: [ent(y, 10, 20, null)],
       entries: [e("sick", d(y, 1, 12), d(y, 1, 20), 9, true), e("sick", d(y, 5, 4), d(y, 5, 6), 3, true)] },
-    { emp_no: "1004", full_name: "Andre Clarke", rank: "Cpl.", station: "Buff Bay", updated_at: ago(0),
-      entitlements: [{ year: y, sick_days: 10, dept_days: 24 }], entries: [] },
-    { emp_no: "1005", full_name: "Shanique Reid", rank: "Sgt.", station: "Port Antonio", updated_at: ago(21),
-      entitlements: [{ year: y, sick_days: 10, dept_days: 24 }],
-      entries: [e("departmental", d(y, 12, 1), d(y, 12, 12), 10, false, "Approved by the Divisional Officer.")] },
+    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Cpl.", station: "Buff Bay", updated_at: ago(0),
+      entitlements: [ent(y, 10, 24, 20)], entries: [] },
+    { emp_no: "JFB05102", full_name: "Shanique Reid", rank: "Sgt.", station: "Port Antonio", updated_at: ago(21),
+      entitlements: [ent(y, 10, 24, 25)],
+      entries: [
+        e("departmental", d(y, 12, 1), d(y, 12, 12), 10, false, "Approved by the Divisional Officer."),
+        e("vacation", d(y, 3, 2), d(y, 3, 27), 20, false, "Includes 5 days carried forward."),
+      ] },
   ].map((m) => ({ active: true, ...m }));
 }
 function load() {
@@ -283,28 +292,28 @@ const demoBackend = {
     await wait(250);
     save(load().filter((x) => x.emp_no !== empNo));
   },
-  async saveAllowance(empNo, year, sick, dept) {
+  async saveAllowance(empNo, year, days) {
     await wait(250);
     const list = load();
     const m = list.find((x) => x.emp_no === empNo);
+    const vals = { sick_days: days.sick_days, dept_days: days.dept_days, vac_days: days.vac_days };
     const ent = m.entitlements.find((e) => +e.year === +year);
-    if (ent) Object.assign(ent, { sick_days: sick, dept_days: dept });
-    else m.entitlements.push({ year, sick_days: sick, dept_days: dept });
+    if (ent) Object.assign(ent, vals);
+    else m.entitlements.push({ year, ...vals });
     touch(m);
     save(list);
   },
-  async bulkAllowance(empNos, year, sick, dept, overwrite) {
+  async bulkAllowance(rows) {
     await wait(400);
     const list = load();
-    list
-      .filter((m) => empNos.includes(m.emp_no))
-      .forEach((m) => {
-        const ent = m.entitlements.find((e) => +e.year === +year);
-        if (ent && !overwrite) return;
-        if (ent) Object.assign(ent, { sick_days: sick, dept_days: dept });
-        else m.entitlements.push({ year, sick_days: sick, dept_days: dept });
-        touch(m);
-      });
+    for (const { emp_no, year, ...vals } of rows) {
+      const m = list.find((x) => x.emp_no === emp_no);
+      if (!m) continue;
+      const ent = m.entitlements.find((e) => +e.year === +year);
+      if (ent) Object.assign(ent, vals);
+      else m.entitlements.push({ year, ...vals });
+      touch(m);
+    }
     save(list);
   },
   async saveEntry(empNo, e) {

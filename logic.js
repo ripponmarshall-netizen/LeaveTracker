@@ -1,22 +1,48 @@
 /* logic.js — the pure parts: dates, day counts, balances and wording.
    No DOM and no network, so `node logic.test.js` can check all of it. */
 
+/* The kinds of leave, in the order they're shown. `col` is the allowance
+   column in leave_entitlements; `cls` tints tiles, pills and rows. */
 export const KINDS = {
-  sick: { label: "Sick leave", short: "Sick", letter: "S" },
-  departmental: { label: "Departmental leave", short: "Departmental", letter: "D" },
+  sick: { label: "Sick leave", short: "Sick", tab: "Sick", letter: "S", col: "sick_days", cls: "" },
+  departmental: { label: "Departmental leave", short: "Departmental", tab: "Dept.", letter: "D", col: "dept_days", cls: "is-dept" },
+  vacation: { label: "Vacation leave", short: "Vacation", tab: "Vacation", letter: "V", col: "vac_days", cls: "is-vac" },
 };
+export const KIND_KEYS = Object.keys(KINDS);
 
 // Records are kept and shown in Jamaica time (UTC−5 all year, no DST).
 export const TZ = "America/Jamaica";
 
-/* An employment number as typed → as stored: no spaces, upper case. */
+/* Employment numbers are JFB, the two-digit year the member joined, then
+   their number: JFB14027 joined in 2014. The database checks the same
+   pattern (supabase/schema.sql). */
+export const EMP_PREFIX = "JFB";
+export const EMP_RE = /^JFB[0-9]{3,6}$/;
+
+/* As typed → as stored: no spaces or dashes, upper case, and JFB added
+   when only the digits were typed ("14027" → "JFB14027"). */
 export function normaliseEmpNo(s) {
-  return String(s ?? "")
-    .replace(/\s+/g, "")
+  const t = String(s ?? "")
+    .replace(/[\s-]+/g, "")
     .toUpperCase();
+  return /^[0-9]+$/.test(t) ? EMP_PREFIX + t : t;
 }
 export function isValidEmpNo(s) {
-  return /^[A-Z0-9-]{1,20}$/.test(normaliseEmpNo(s));
+  return EMP_RE.test(normaliseEmpNo(s));
+}
+/* The part after JFB, for a box that shows JFB in front of it. */
+export function empDigits(s) {
+  const n = normaliseEmpNo(s);
+  return n.startsWith(EMP_PREFIX) ? n.slice(EMP_PREFIX.length) : n;
+}
+/* The year a member joined, from their number: JFB14027 → 2014, JFB98012 →
+   1998. A two-digit year after this one belongs to the last century. */
+export function joinYear(empNo, now = new Date()) {
+  const n = normaliseEmpNo(empNo);
+  if (!EMP_RE.test(n)) return null;
+  const yy = +n.slice(3, 5), cur = currentYear(now);
+  const y = 2000 + yy;
+  return y > cur ? y - 100 : y;
 }
 
 /* "2026-03-05" → a UTC date, so day maths never trips over time zones. */
@@ -68,7 +94,8 @@ export function yearsFor(record, now = new Date()) {
 
 /* What a record comes to in one year: for each kind of leave, the days
    allowed, taken and left, and the leave itself (newest first). `allowed`
-   is null when no allowance has been set for that year. */
+   is null when no allowance of that kind has been set for that year.
+   `kinds` lists the three in display order. */
 export function summarise(record, year) {
   const ent = (record?.entitlements || []).find((e) => +e.year === +year) || null;
   const entries = (record?.entries || [])
@@ -83,12 +110,34 @@ export function summarise(record, year) {
     const used = allowed ? Math.min(1, taken / allowed) : taken > 0 ? 1 : 0;
     return { kind, allowed, taken, left, used, count: list.length, over: left != null && left < 0 };
   };
-  return {
-    year: +year,
-    sick: one("sick", ent ? ent.sick_days : null),
-    departmental: one("departmental", ent ? ent.dept_days : null),
-    entries,
-  };
+  const out = { year: +year, entries };
+  for (const k of KIND_KEYS) out[k] = one(k, ent ? ent[KINDS[k].col] : null);
+  out.kinds = KIND_KEYS.map((k) => out[k]);
+  return out;
+}
+
+/* One allowance for many members ("Set allowances"). `vals` has days or
+   null per kind; null leaves that kind alone. With `replace` off only kinds
+   not yet set for the year are filled in, so carried-forward days survive.
+   Returns the full row to save for each member who gets a change; members
+   with nothing to change are left out (and their "updated" date stays). */
+export function bulkRows(members, year, vals, replace) {
+  const rows = [];
+  for (const m of members || []) {
+    const ent = (m.entitlements || []).find((e) => +e.year === +year);
+    const row = { emp_no: m.emp_no, year: +year };
+    let changed = false;
+    for (const k of KIND_KEYS) {
+      const col = KINDS[k].col;
+      const cur = ent?.[col] ?? null, v = vals?.[k] ?? null;
+      if (v != null && (replace || cur == null) && v !== cur) {
+        row[col] = v;
+        changed = true;
+      } else row[col] = cur;
+    }
+    if (changed) rows.push(row);
+  }
+  return rows;
 }
 
 /* ----- wording ----- */
@@ -167,7 +216,7 @@ export function matches(member, q) {
 
 /* Check a leave entry before it's saved; returns an error message or "". */
 export function checkEntry(e) {
-  if (!KINDS[e.kind]) return "Choose sick or departmental leave.";
+  if (!KINDS[e.kind]) return "Choose sick, departmental or vacation leave.";
   if (!parseDate(e.start_date)) return "Enter the first day of leave.";
   if (!parseDate(e.end_date)) return "Enter the last day of leave.";
   if (e.end_date < e.start_date) return "The last day can't be before the first.";

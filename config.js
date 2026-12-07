@@ -12,6 +12,6 @@ window.LT_CONFIG = {
   contact: "the Divisional leave officer",
 
   // true: the employment-number box opens the number pad on phones.
-  // Set false if employment numbers can contain letters.
+  // JFB is shown in front of the box, so only the digits are typed.
   numericKeypad: true,
 };

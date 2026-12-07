@@ -13,9 +13,11 @@
 
 -- ---------------------------------------------------------------- tables
 
+-- Employment numbers are JFB, the two-digit year the member joined, then
+-- their number (JFB14027 joined in 2014). The check is set further down so
+-- it also reaches projects made before this rule.
 create table if not exists public.employees (
-  emp_no      text primary key
-              check (emp_no ~ '^[A-Z0-9-]{1,20}$'),
+  emp_no      text primary key,
   full_name   text not null check (length(trim(full_name)) between 1 and 120),
   rank        text check (rank is null or length(rank) <= 60),
   station     text check (station is null or length(station) <= 60),
@@ -24,14 +26,16 @@ create table if not exists public.employees (
   updated_at  timestamptz not null default now()
 );
 
--- Days allowed per person per year. Put any days carried forward into
--- dept_days for that year.
+-- Days allowed per person per year, per kind of leave. Null means no
+-- allowance of that kind has been set for that year. Put any days carried
+-- forward into that year's number.
 create table if not exists public.leave_entitlements (
   emp_no      text not null references public.employees (emp_no)
               on update cascade on delete cascade,
   year        int  not null check (year between 2000 and 2100),
-  sick_days   numeric(5,1) not null default 0 check (sick_days >= 0),
-  dept_days   numeric(5,1) not null default 0 check (dept_days >= 0),
+  sick_days   numeric(5,1) check (sick_days >= 0),
+  dept_days   numeric(5,1) check (dept_days >= 0),
+  vac_days    numeric(5,1) check (vac_days >= 0),
   updated_at  timestamptz not null default now(),
   primary key (emp_no, year)
 );
@@ -41,7 +45,7 @@ create table if not exists public.leave_entries (
   id          uuid primary key default gen_random_uuid(),
   emp_no      text not null references public.employees (emp_no)
               on update cascade on delete cascade,
-  kind        text not null check (kind in ('sick', 'departmental')),
+  kind        text not null,
   start_date  date not null,
   end_date    date not null,
   days        numeric(5,1) not null check (days > 0 and days <= 366),
@@ -52,6 +56,34 @@ create table if not exists public.leave_entries (
   check (end_date >= start_date)
 );
 create index if not exists leave_entries_emp_no_idx on public.leave_entries (emp_no, start_date desc);
+
+-- ------------------------------------------------- changes since v1.0
+-- Projects set up before vacation leave and JFB numbers get them here;
+-- on a new project these change nothing.
+
+-- Vacation leave, and allowances that can be left unset per kind.
+alter table public.leave_entitlements
+  add column if not exists vac_days numeric(5,1) check (vac_days >= 0);
+alter table public.leave_entitlements
+  alter column sick_days drop not null, alter column sick_days drop default,
+  alter column dept_days drop not null, alter column dept_days drop default;
+
+alter table public.leave_entries drop constraint if exists leave_entries_kind_check;
+alter table public.leave_entries add constraint leave_entries_kind_check
+  check (kind in ('sick', 'departmental', 'vacation'));
+
+-- JFB numbers. Every new or changed member must match. Members added
+-- before this rule keep their old number until it's changed in the app
+-- (their leave moves with it); until then their leave can't be changed.
+alter table public.employees drop constraint if exists employees_emp_no_check;
+alter table public.employees add constraint employees_emp_no_check
+  check (emp_no ~ '^JFB[0-9]{3,6}$') not valid;
+do $$
+begin
+  alter table public.employees validate constraint employees_emp_no_check;
+exception when check_violation then
+  raise notice 'Some employment numbers are not in the JFB format yet. Change them in the app: open the member, then Details.';
+end $$;
 
 -- The leave officer(s). Add one with:
 --   insert into public.admins (user_id)
@@ -147,6 +179,7 @@ create policy "admin full access" on public.leave_entries
 -- -------------------------------------------------------------- lookup
 -- One person's record by employment number, or null if there's no active
 -- member with that number. The only thing the public site can read.
+-- Spaces and dashes are ignored, and JFB is added if only digits are sent.
 
 create or replace function public.lookup_leave(p_emp_no text)
 returns jsonb
@@ -163,7 +196,8 @@ as $$
     'updated_at', e.updated_at,
     'entitlements', coalesce((
       select jsonb_agg(jsonb_build_object(
-               'year', t.year, 'sick_days', t.sick_days, 'dept_days', t.dept_days)
+               'year', t.year, 'sick_days', t.sick_days, 'dept_days', t.dept_days,
+               'vac_days', t.vac_days)
              order by t.year desc)
       from public.leave_entitlements t where t.emp_no = e.emp_no), '[]'::jsonb),
     'entries', coalesce((
@@ -174,8 +208,9 @@ as $$
              order by l.start_date desc)
       from public.leave_entries l where l.emp_no = e.emp_no), '[]'::jsonb)
   )
-  from public.employees e
-  where e.emp_no = upper(regexp_replace(coalesce(p_emp_no, ''), '\s', '', 'g'))
+  from public.employees e,
+       lateral (select upper(regexp_replace(coalesce(p_emp_no, ''), '[\s-]', '', 'g')) as v) n
+  where e.emp_no = case when n.v ~ '^[0-9]+$' then 'JFB' || n.v else n.v end
     and e.active;
 $$;
 
