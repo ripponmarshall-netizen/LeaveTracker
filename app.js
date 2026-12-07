@@ -474,7 +474,7 @@ function AdminView() {
         onClose=${() => setSheet(null)}
         onAddLeave=${(y) => setEntry({ emp: sheetMember.emp_no, entry: null, year: y })}
         onEditLeave=${(e) => setEntry({ emp: sheetMember.emp_no, entry: e, year: L.yearOf(e.start_date) })}
-        onChanged=${(newEmp) => { refreshOne(sheet.emp, newEmp); if (newEmp && newEmp !== sheet.emp) setSheet({ ...sheet, emp: newEmp }); }}
+        onChanged=${(newEmp) => { const done = refreshOne(sheet.emp, newEmp); if (newEmp && newEmp !== sheet.emp) setSheet({ ...sheet, emp: newEmp }); return done; }}
         onDeleted=${() => { const emp = sheet.emp; setSheet(null); setMembers((l) => l.filter((m) => m.emp_no !== emp)); }} />`}
     ${entry && html`<${EntryDialog} ...${entry}
         name=${(members || []).find((m) => m.emp_no === entry.emp)?.full_name}
@@ -575,6 +575,9 @@ function NotAdmin({ user, error }) {
 function MemberSheet({ member, members, ranks, initialYear, initialTab, leaving, onClose, onAddLeave, onEditLeave, onChanged, onDeleted }) {
   const [tab, setTab] = useState(initialTab || "leave");
   const [year, setYear] = useState(initialYear);
+  // Set when the officer saves a new rank (a promotion): the Allowance tab
+  // then offers the new rank's usual allowance.
+  const [promoted, setPromoted] = useState(false);
   const years = useMemo(() => {
     const ys = new Set([...L.yearsFor(member), L.currentYear() + 1]);
     return [...ys].sort((a, b) => b - a).slice(0, 4);
@@ -618,10 +621,18 @@ function MemberSheet({ member, members, ranks, initialYear, initialTab, leaving,
           : html`<div class="lt-empty">No leave recorded in ${year}.</div>`}
       </div>`}
       ${tab === "allowance" && html`<div key=${"a" + year} class="lt-swap">
-        <${AllowanceForm} member=${member} peers=${peers} year=${year} onSaved=${() => onChanged()} />
+        <${AllowanceForm} member=${member} peers=${peers} year=${year} promoted=${promoted}
+          onSaved=${() => { setPromoted(false); onChanged(); }} />
       </div>`}
       ${tab === "details" && html`<div class="lt-swap">
-        <${MemberForm} member=${member} ranks=${ranks} onSaved=${(emp) => onChanged(emp)} onDeleted=${() => { close(); onDeleted(); }} />
+        <${MemberForm} member=${member} ranks=${ranks} onDeleted=${() => { close(); onDeleted(); }}
+          onSaved=${async (emp, newRank) => {
+            await onChanged(emp);
+            if (!newRank) return;
+            setYear(L.currentYear());
+            setPromoted(true);
+            setTab("allowance");
+          }} />
       </div>`}
     `}
   <//>`;
@@ -661,10 +672,13 @@ function AllowanceBoxes({ typed, setTyped }) {
   </div>`;
 }
 
-function AllowanceForm({ member, peers, year, onSaved }) {
+function AllowanceForm({ member, peers, year, promoted, onSaved }) {
   const ent = member.entitlements.find((e) => e.year === year);
   const prev = member.entitlements.find((e) => e.year === year - 1);
-  const usual = !ent && peers?.length ? L.commonAllowance(peers, year) : null;
+  // What most others of their rank have this year: offered to new members,
+  // and after a promotion even when they already have an allowance.
+  const usual = (promoted || !ent) && peers?.length ? L.commonAllowance(peers, year) : null;
+  const same = usual && ent && KIND_LIST.every((k) => (usual[k.col] ?? null) === (ent[k.col] ?? null));
   const [typed, setTyped] = useState(() => typedFrom(ent));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -685,15 +699,25 @@ function AllowanceForm({ member, peers, year, onSaved }) {
       setBusy(false);
     }
   };
+  const chip = usual && !same && html`<button type="button" class="lt-chip-btn" onClick=${() => setTyped(typedFrom(usual))}>
+    Use the usual ${member.rank} allowance for ${year}: <b class="mono">${allowanceText(usual)}</b>
+  </button>`;
   return html`<form onSubmit=${save} novalidate>
+    ${promoted && html`<p class="lt-promo" role="status">
+      <b>New rank: ${member.rank}.</b>${" "}
+      ${!usual
+        ? `No other ${member.rank} has a ${year} allowance yet, so type theirs below.`
+        : same
+          ? `Their ${year} allowance already matches the usual ${member.rank} one.`
+          : html`They have <b class="mono">${ent ? allowanceText(ent) : "none set"}</b> for ${year}. Use the usual one below, add any days they carried forward, then save.`}
+    </p>`}
+    ${promoted && chip}
     <${AllowanceBoxes} typed=${typed} setTyped=${setTyped} />
     <div class="lt-hint" style="margin:-4px 0 12px">
       Days allowed in ${year}, including any carried forward. An empty box shows as “No allowance set”.
       ${!ent && prev && html` <button type="button" class="lt-link" onClick=${() => setTyped(typedFrom(prev))}>Copy ${year - 1}</button>`}
     </div>
-    ${usual && html`<button type="button" class="lt-chip-btn" onClick=${() => setTyped(typedFrom(usual))}>
-      Use the usual ${member.rank} allowance for ${year}: <b class="mono">${allowanceText(usual)}</b>
-    </button>`}
+    ${!promoted && chip}
     ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
     <button type="submit" class="lt-btn is-primary is-block" disabled=${busy}>${busy ? html`<${Spinner} /> Saving…` : `Save ${year} allowance`}</button>
   </form>`;
@@ -718,7 +742,7 @@ function MemberForm({ member, ranks, onSaved, onDeleted, onCancel }) {
       const emp = await api.saveMember(member?.emp_no || null, f);
       showToast(member ? "Details saved" : `${f.full_name.trim()} added`);
       setBusy(false);
-      onSaved(emp);
+      onSaved(emp, promoting);
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -741,6 +765,8 @@ function MemberForm({ member, ranks, onSaved, onDeleted, onCancel }) {
     }
   };
   const changingNo = member && L.normaliseEmpNo(f.emp_no) !== member.emp_no;
+  // Ranks only change by promotion, and only the officer can change them.
+  const promoting = !!(member && f.rank.trim() && L.rankKey(f.rank) !== L.rankKey(member.rank));
   const joined = L.joinYear(f.emp_no);
   const noHint = changingNo
     ? `Their leave moves to ${L.normaliseEmpNo(f.emp_no) || "the new number"}. They'll need it to check their record.`
@@ -755,7 +781,7 @@ function MemberForm({ member, ranks, onSaved, onDeleted, onCancel }) {
       <input class="lt-input" value=${f.full_name} onInput=${set("full_name")} autocomplete="off" autocapitalize="words" maxlength="120" />
     <//>
     <div class="lt-row2">
-      <${Field} label="Rank" hint=${member && L.rankKey(f.rank) !== L.rankKey(member.rank) ? "New rank: check their allowance after saving." : null}>
+      <${Field} label="Rank" hint=${promoting ? `Promotion: saving takes you to their ${L.currentYear()} allowance.` : null}>
         <input class="lt-input" value=${f.rank} onInput=${set("rank")} placeholder="e.g. Firefighter" maxlength="60"
           list="lt-rank-list" autocomplete="off" />
         <datalist id="lt-rank-list">${(ranks || []).map((r) => html`<option key=${r.key} value=${r.label} />`)}</datalist>

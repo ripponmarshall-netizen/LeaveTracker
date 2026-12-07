@@ -48,7 +48,7 @@ Leave officer → **Import members** → choose a CSV file, or copy the rows fro
 - Each new year: run it once per rank.
 - A new member mid-year: open them → **Allowance** → **Use the usual Firefighter allowance** (it shows what most others of their rank have), or run Set allowances for their rank again; only they get it.
 - Ranks are typed under Details. The box suggests ranks already in use so spellings match; "Cpl." and "cpl" count as one.
-- **After a promotion**, change their allowance yourself. Allowances don't follow rank automatically.
+- **Promotions:** only the leave officer can change a rank (open them → **Details** → Rank → **Save details**). Saving a new rank takes you straight to their allowance for this year, showing what they have now and the usual allowance for the new rank. Tap it, add any days they carried forward, then save. Nothing changes until you save, so if the new allowance only starts next year, leave this year as it is.
 
 ### Backups
 
@@ -101,7 +101,7 @@ GitHub Actions runs these on every push (`.github/workflows/ci.yml`):
 
 - `node logic.test.js`: employment numbers, day counts, year rules, balances for all three kinds, ranks, bulk allowances, CSV import, backups, Jamaica-time dates, wording.
 - `firebase/test/rules.test.mjs`: the rules in the Firestore emulator. The public can read one active member and nothing else; only the officer can list or write; numbers must be JFB and five digits; "updated" must move on every change.
-- `firebase/test/app.test.mjs`: the app's own `data.js` in Chromium against the Auth and Firestore emulators. Signing in, adding, renumbering, allowances by rank, leave, import, backup and restore, as the officer, another account and the public.
+- `firebase/test/app.test.mjs`: the app's own `data.js` in Chromium against the Auth and Firestore emulators. Signing in, adding, renumbering, allowances by rank, a promotion, leave, import, backup and restore, as the officer, another account and the public.
 
 ---
 

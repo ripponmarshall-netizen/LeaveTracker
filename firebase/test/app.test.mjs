@@ -109,6 +109,8 @@ const signUp = async (email) => {
     await api.importMembers(res.add);
     m = await api.getMember('JFB14027');
     ok(m.entries.length === 1 && m.entries[0].kind === 'vacation' && m.entitlements.length === 2, 'restored with leave and allowances');
+    // For the promotion check below: a Cpl. with this year's allowance.
+    await api.saveAllowance('JFB09116', L.currentYear(), { sick_days: 12, dept_days: 20, vac_days: 21 });
 
     await api.signOut();
     ok((await api.getUser()) === null, 'signed out');
@@ -156,6 +158,32 @@ const signUp = async (email) => {
   await pg.reload(); await pg.waitForSelector('.lt-member', { timeout: 15000 });
   console.log('✓ UI: officer stays signed in after a reload');
   if (out) await pg.screenshot({ path: `${out}/E2-admin.png` });
+
+  // UI: promoting someone takes the officer to the new rank's usual allowance.
+  const cy = await pg.evaluate(async () => (await import('/logic.js')).currentYear());
+  await pg.getByText('Kerry-Ann Brown', { exact: true }).click();
+  const sheet = pg.locator('[aria-modal=true]');
+  await sheet.getByRole('radio', { name: 'Details' }).click();
+  await sheet.locator('input[list=lt-rank-list]').fill('Cpl');
+  await sheet.getByText(`Promotion: saving takes you to their ${cy} allowance.`).waitFor();
+  await sheet.getByRole('button', { name: 'Save details' }).click();
+  await sheet.locator('.lt-promo').waitFor();
+  if (await sheet.getByRole('radio', { name: 'Allowance' }).getAttribute('aria-checked') !== 'true') throw new Error('UI: promotion did not open Allowance');
+  if (await sheet.getByRole('radio', { name: String(cy) }).getAttribute('aria-checked') !== 'true') throw new Error('UI: promotion did not pick this year');
+  const chip = sheet.locator('.lt-chip-btn');
+  const chipText = (await chip.textContent()).replace(/\s+/g, ' ');
+  if (!chipText.includes(`Use the usual Cpl allowance for ${cy}: S 12 · D 20 · V 21`)) throw new Error('UI promotion chip: ' + chipText);
+  await pg.waitForTimeout(500);
+  if (out) await pg.screenshot({ path: `${out}/E3-promotion.png` });
+  await chip.click();
+  await sheet.getByRole('button', { name: `Save ${cy} allowance` }).click();
+  await sheet.locator('.lt-promo').waitFor({ state: 'detached' });
+  const kab = await (await fetch(`http://127.0.0.1:8080/v1/projects/${PROJECT}/databases/(default)/documents/members/JFB14027`, { headers: { authorization: 'Bearer owner' } })).json();
+  const num = (v) => Number(v.integerValue ?? v.doubleValue);
+  const got = kab.fields.entitlements.mapValue.fields[String(cy)].mapValue.fields;
+  if (kab.fields.rank.stringValue !== 'Cpl' || num(got.sick_days) !== 12 || num(got.dept_days) !== 20 || num(got.vac_days) !== 21)
+    throw new Error('UI promotion saved: ' + JSON.stringify(kab.fields));
+  console.log('✓ UI: a promotion offers the new rank\'s usual allowance, and saves it');
   if (errs.length) throw new Error('page errors: ' + JSON.stringify(errs));
   await b.close(); srv.close();
   console.log('✓ App against the emulators: all checks passed');

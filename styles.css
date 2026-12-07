@@ -541,6 +541,24 @@ a:focus-visible {
   font-weight: 600;
   white-space: nowrap;
 }
+/* After a promotion: what they have now, above the allowance boxes. */
+.lt-promo {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in oklab, var(--accent) 7%, var(--bg-1));
+  color: var(--ink-dim);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.lt-promo b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lt-promo b.mono {
+  white-space: nowrap;
+}
 /* Drop-down menus look like the other fields, with a chevron. */
 select.lt-input {
   padding-right: 38px;
