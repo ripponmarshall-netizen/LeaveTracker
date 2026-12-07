@@ -20,10 +20,10 @@ t("employment numbers: JFB, year joined, number", () => {
   assert.equal(L.normaliseEmpNo(""), "");
   assert.ok(L.isValidEmpNo("JFB14027"));
   assert.ok(L.isValidEmpNo("14027"));
-  assert.ok(L.isValidEmpNo("JFB161"));
+  assert.ok(!L.isValidEmpNo("JFB1402")); // always exactly 5 digits
+  assert.ok(!L.isValidEmpNo("JFB140271"));
   assert.ok(!L.isValidEmpNo(""));
   assert.ok(!L.isValidEmpNo("JFB14")); // year but no number
-  assert.ok(!L.isValidEmpNo("JFB1402723")); // too long
   assert.ok(!L.isValidEmpNo("ABC14027"));
   assert.ok(!L.isValidEmpNo("JFB14;drop"));
   assert.equal(L.empDigits("JFB14027"), "14027");
@@ -32,7 +32,8 @@ t("employment numbers: JFB, year joined, number", () => {
   assert.equal(L.joinYear("JFB14027", now), 2014);
   assert.equal(L.joinYear("JFB26004", now), 2026);
   assert.equal(L.joinYear("JFB98012", now), 1998);
-  assert.equal(L.joinYear("1234", now), 2012); // read as JFB1234
+  assert.equal(L.joinYear("14027", now), 2014); // read as JFB14027
+  assert.equal(L.joinYear("1402", now), null);
   assert.equal(L.joinYear("JFB12", now), null);
 });
 
@@ -178,6 +179,40 @@ t("allowances for many members at once", () => {
   assert.deepEqual(L.bulkRows(members, 2026, { sick: null, departmental: null, vacation: null }, true), []);
 });
 
+t("ranks", () => {
+  assert.equal(L.rankKey("  Cpl. "), "cpl");
+  assert.equal(L.rankKey("L/Cpl."), "l/cpl");
+  assert.equal(L.rankKey(null), "");
+  const ms = [
+    { emp_no: "JFB14027", rank: "Firefighter" },
+    { emp_no: "JFB18007", rank: "firefighter" },
+    { emp_no: "JFB12034", rank: "Firefighter " },
+    { emp_no: "JFB09115", rank: "Cpl." },
+    { emp_no: "JFB05102", rank: "Cpl" },
+    { emp_no: "JFB21056", rank: "" },
+  ];
+  const rs = L.ranksOf(ms);
+  assert.deepEqual(rs.map((r) => [r.key, r.label, r.members.length]), [
+    ["cpl", "Cpl.", 2], // tie: first spelling seen
+    ["firefighter", "Firefighter", 3],
+  ]);
+});
+
+t("the usual allowance for a group", () => {
+  const e = (year, s, d, v) => ({ year, sick_days: s, dept_days: d, vac_days: v });
+  const ms = [
+    { entitlements: [e(2026, 10, 20, 15)] },
+    { entitlements: [e(2026, 10, 24, 15)] }, // carried forward
+    { entitlements: [e(2026, 10, 20, 15), e(2025, 10, 20, 12)] },
+    { entitlements: [e(2025, 10, 20, 12)] },
+    { entitlements: [e(2026, null, null, null)] },
+  ];
+  assert.deepEqual(L.commonAllowance(ms, 2026), { sick_days: 10, dept_days: 20, vac_days: 15, count: 2 });
+  assert.deepEqual(L.commonAllowance(ms, 2025), { sick_days: 10, dept_days: 20, vac_days: 12, count: 2 });
+  assert.equal(L.commonAllowance(ms, 2024), null);
+  assert.equal(L.commonAllowance([], 2026), null);
+});
+
 t("search", () => {
   const m = { full_name: "Kerry-Ann Brown", emp_no: "JFB14027", rank: "Firefighter", station: "Port Antonio" };
   assert.ok(L.matches(m, "brown"));
@@ -197,6 +232,72 @@ t("checking a leave entry", () => {
   assert.match(L.checkEntry({ ...ok, days: 0 }), /more than 0/);
   assert.match(L.checkEntry({ ...ok, days: 1.3 }), /half days/);
   assert.equal(L.checkEntry({ ...ok, days: 2.5 }), "");
+});
+
+t("reading CSV and pasted rows", () => {
+  assert.deepEqual(L.parseCsv('a,b\r\n"Brown, K","say ""hi"""\n\n'), [["a", "b"], ["Brown, K", 'say "hi"']]);
+  assert.deepEqual(L.parseCsv("\uFEFFJFB14027\tKerry Brown\tFirefighter\n"), [["JFB14027", "Kerry Brown", "Firefighter"]]);
+  assert.deepEqual(L.parseCsv(""), []);
+});
+
+t("members from a CSV", () => {
+  const csv = [
+    "Station,Name,Employment number,Rank",
+    "Port Antonio,Kerry-Ann  Brown,jfb 14027,Firefighter",
+    "Buff Bay,Andre Clarke,09115,Cpl.",
+    "Buff Bay,No Number,,Cpl.",
+    "Buff Bay,Short,JFB1234,Cpl.",
+    "Buff Bay,Twice,JFB14027,Cpl.",
+    "Buff Bay,Already Here,JFB12034,Sgt.",
+  ].join("\n");
+  const r = L.membersFromCsv(csv, ["JFB12034"]);
+  assert.deepEqual(r.add, [
+    { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "Firefighter", station: "Port Antonio", active: true },
+    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Cpl.", station: "Buff Bay", active: true },
+  ]);
+  assert.equal(r.skipped, 1);
+  assert.equal(r.problems.length, 3);
+  assert.match(r.problems[0], /^Line 4: /);
+  assert.match(r.problems[2], /twice/);
+  // No heading row: number, name, rank, station.
+  const plain = L.membersFromCsv("JFB18007,Damion Campbell,L/Cpl.,Port Antonio");
+  assert.equal(plain.add[0].rank, "L/Cpl.");
+  assert.match(L.membersFromCsv("Rank,Station\nCpl.,Buff Bay").problems[0], /couldn't find/);
+});
+
+t("restoring from a backup", () => {
+  const backup = JSON.stringify({
+    app: "Leave Tracker",
+    members: [
+      { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "Firefighter", station: "", active: true,
+        entitlements: [{ year: 2026, sick_days: 10, dept_days: 20, vac_days: null }],
+        entries: [{ id: "a", kind: "vacation", start_date: "2026-08-03", end_date: "2026-08-07", days: 5, certified: false, note: "" }] },
+      { emp_no: "JFB12034", full_name: "Already Here", entitlements: [], entries: [] },
+      { emp_no: "JFB18007", full_name: "Bad Leave", entitlements: [], entries: [{ kind: "sick", start_date: "2026-03-07", end_date: "2026-03-05", days: 1 }] },
+      { emp_no: "JFB21056", full_name: "Bad Allowance", entitlements: [{ year: 2026, sick_days: 1.3 }], entries: [] },
+    ],
+  });
+  const r = L.membersFromBackup(backup, ["JFB12034"]);
+  assert.deepEqual(r.add.map((m) => m.emp_no), ["JFB14027"]);
+  assert.equal(r.add[0].entries.length, 1);
+  assert.equal(r.skipped, 1);
+  assert.equal(r.problems.length, 2);
+  assert.match(L.membersFromBackup("not json").problems[0], /isn't a Leave Tracker backup/);
+  assert.match(L.membersFromBackup("{}").problems[0], /isn't a Leave Tracker backup/);
+});
+
+t("leave as a spreadsheet", () => {
+  const csv = L.leaveCsv([
+    { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "Firefighter", station: "Port Antonio", active: true,
+      entries: [
+        { kind: "vacation", start_date: "2026-08-03", end_date: "2026-08-07", days: 5, certified: false, note: 'Said "yes", by phone' },
+        { kind: "sick", start_date: "2026-03-05", end_date: "2026-03-06", days: 2, certified: true, note: "" },
+      ] },
+  ]);
+  const lines = csv.trim().split("\r\n");
+  assert.equal(lines.length, 3);
+  assert.equal(lines[1], "JFB14027,Kerry-Ann Brown,Firefighter,Port Antonio,yes,sick,2026-03-05,2026-03-06,2,yes,");
+  assert.equal(lines[2], 'JFB14027,Kerry-Ann Brown,Firefighter,Port Antonio,yes,vacation,2026-08-03,2026-08-07,5,,"Said ""yes"", by phone"');
 });
 
 console.log(`✓ ${n} groups passed`);

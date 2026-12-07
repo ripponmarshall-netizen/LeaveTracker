@@ -1,34 +1,39 @@
 /* data.js — where records live.
-   With a Supabase URL and key in config.js, everything goes to Supabase
-   (see supabase/schema.sql). Without them the app runs a demo on this
-   device only (made-up members, kept in localStorage), so it can be tried
-   before the database is set up. */
-import { normaliseEmpNo, KINDS, KIND_KEYS } from "./logic.js";
+   With the Firebase web config in config.js, everything goes to Cloud
+   Firestore (rules: firebase/firestore.rules). Without it the app runs a
+   demo on this device only (made-up members, kept in localStorage), so it
+   can be tried before Firebase is set up. */
+import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
-export const DEMO = !(cfg.supabaseUrl && cfg.supabaseKey);
+const FB = cfg.firebase || {};
+export const DEMO = !(FB.apiKey && FB.projectId);
 export const DEMO_PASSWORD = "demo";
 
 /* ---------------------------------------------------------------- errors */
 export class AppError extends Error {}
+const WRONG_LOGIN = ["auth/invalid-credential", "auth/invalid-login-credentials", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"];
 function friendly(err) {
   if (err instanceof AppError) return err;
-  const code = err?.code || "";
+  const code = String(err?.code || "");
   const msg = String(err?.message || err || "");
-  if (code === "23505") return new AppError("That employment number is already in use.");
-  if (/employees_emp_no_check/.test(msg))
-    return new AppError("Employment numbers must be JFB, the year they joined, then their number (e.g. JFB14027). If this member has an old number, change it under Details first.");
-  if (code === "23514") return new AppError("Something in the form isn't allowed. Check the numbers and dates.");
-  if (code === "42501" || /row-level security/i.test(msg)) return new AppError("This account can't make changes.");
-  if (/invalid login credentials/i.test(msg)) return new AppError("Wrong email or password.");
-  if (/email not confirmed/i.test(msg)) return new AppError("This email address hasn't been confirmed yet.");
-  if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg))
+  if (WRONG_LOGIN.includes(code)) return new AppError("Wrong email or password.");
+  if (code === "auth/too-many-requests") return new AppError("Too many tries. Wait a few minutes, then try again.");
+  if (code === "auth/user-disabled") return new AppError("This account has been switched off.");
+  if (code === "unavailable" || code === "auth/network-request-failed" || /failed to fetch|networkerror|load failed|network request failed/i.test(msg))
     return new AppError("Couldn't reach the server. Check your connection and try again.");
-  if (/jwt|session|token/i.test(msg)) return new AppError("Your sign-in has expired. Sign in again.");
+  if (code === "unauthenticated" || code === "auth/user-token-expired" || code === "auth/requires-recent-login")
+    return new AppError("Your sign-in has expired. Sign in again.");
+  if (code === "permission-denied") return new AppError("This account can't make changes.");
+  if (code === "not-found") return new AppError("That member no longer exists. Reload the list.");
+  if (code === "resource-exhausted") return new AppError("Today's free Firebase limit has been reached. Try again tomorrow.");
   return new AppError(msg || "Something went wrong. Try again.");
 }
 
-/* Shape every member the same way, wherever it came from. */
+/* Shape every member the same way, wherever it came from: Firestore keeps
+   allowances and leave as maps (keyed by year and by id), the demo as lists. */
+const asList = (x, key) => (Array.isArray(x) ? x : Object.entries(x || {}).map(([k, v]) => ({ ...v, [key]: k })));
+const asISO = (t) => (t && typeof t.toDate === "function" ? t.toDate().toISOString() : t || null);
 function shape(row) {
   if (!row) return null;
   return {
@@ -37,14 +42,14 @@ function shape(row) {
     rank: row.rank || "",
     station: row.station || "",
     active: row.active !== false,
-    updated_at: row.updated_at,
+    updated_at: asISO(row.updated_at),
     // An allowance left unset stays null ("No allowance set"), not 0.
-    entitlements: (row.entitlements || row.leave_entitlements || []).map((e) => {
+    entitlements: asList(row.entitlements, "year").map((e) => {
       const ent = { year: +e.year };
       for (const k of KIND_KEYS) ent[KINDS[k].col] = e[KINDS[k].col] == null ? null : Number(e[KINDS[k].col]);
       return ent;
     }),
-    entries: (row.entries || row.leave_entries || []).map((e) => ({
+    entries: asList(row.entries, "id").map((e) => ({
       id: e.id,
       kind: e.kind,
       start_date: e.start_date,
@@ -56,116 +61,182 @@ function shape(row) {
   };
 }
 
-/* ============================================================ Supabase */
-let clientP = null;
-function client() {
-  if (clientP) return clientP;
-  clientP = new Promise((resolve, reject) => {
-    const make = () =>
-      resolve(
-        window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
-          auth: { persistSession: true, autoRefreshToken: true, storageKey: "lt-auth" },
-        }),
-      );
-    if (window.supabase?.createClient) return make();
-    const s = document.createElement("script");
-    s.src = "vendor/supabase.js";
-    s.onload = make;
-    s.onerror = () => {
-      clientP = null;
-      reject(new AppError("Couldn't load the app. Check your connection and try again."));
-    };
-    document.head.appendChild(s);
-  });
-  return clientP;
-}
-const MEMBER_SELECT = "emp_no, full_name, rank, station, active, updated_at, leave_entitlements(year, sick_days, dept_days, vac_days), leave_entries(id, kind, start_date, end_date, days, certified, note)";
+/* What gets stored, from the forms. */
+const allowanceCols = (d) => Object.fromEntries(KIND_KEYS.map((k) => [KINDS[k].col, d[KINDS[k].col] ?? null]));
+const entryRow = (e) => ({
+  kind: e.kind,
+  start_date: e.start_date,
+  end_date: e.end_date,
+  days: Number(e.days),
+  certified: e.kind === "sick" && !!e.certified,
+  note: String(e.note || "").trim() || null,
+});
+const detailFields = (f) => ({
+  full_name: String(f.full_name).trim(),
+  rank: String(f.rank || "").trim() || null,
+  station: String(f.station || "").trim() || null,
+  active: f.active !== false,
+});
+const newId = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Math.random()).slice(2) + Date.now()).slice(0, 20);
+const safeId = (id) => (/^[A-Za-z0-9_-]{1,40}$/.test(String(id || "")) ? String(id) : newId());
+/* A whole member as imported or restored from a backup. */
+const fullRecord = (m) => ({
+  emp_no: m.emp_no,
+  ...detailFields(m),
+  entitlements: Object.fromEntries((m.entitlements || []).map((e) => [String(e.year), allowanceCols(e)])),
+  entries: Object.fromEntries((m.entries || []).map((e) => [safeId(e.id), entryRow(e)])),
+});
+const BATCH = 400; // Firestore takes at most 500 writes per batch
 
-const supabaseBackend = {
+/* ============================================================ Firebase */
+/* One document per member in "members", ID = employment number, with their
+   allowances and leave inside it. Every write also sets updated_at to the
+   server's time (the rules insist), which is the "Updated" members see. */
+let fbP = null;
+function fb() {
+  if (fbP) return fbP;
+  fbP = import("./vendor/firebase.js").then(
+    (F) => {
+      const app = F.initializeApp(FB);
+      const auth = F.initializeAuth(app, { persistence: F.browserLocalPersistence });
+      const db = F.getFirestore(app);
+      // Tests only: talk to the Firebase emulators on this host.
+      if (cfg.emulatorHost) {
+        F.connectAuthEmulator(auth, `http://${cfg.emulatorHost}:9099`, { disableWarnings: true });
+        F.connectFirestoreEmulator(db, cfg.emulatorHost, 8080);
+      }
+      return { F, auth, db, member: (empNo) => F.doc(db, "members", empNo) };
+    },
+    () => {
+      fbP = null;
+      throw new AppError("Couldn't load the app. Check your connection and try again.");
+    },
+  );
+  return fbP;
+}
+
+const firebaseBackend = {
   async lookup(empNo) {
-    const c = await client();
-    const { data, error } = await c.rpc("lookup_leave", { p_emp_no: normaliseEmpNo(empNo) });
-    if (error) throw friendly(error);
-    return shape(data);
+    const n = normaliseEmpNo(empNo);
+    if (!isValidEmpNo(n)) return null;
+    const { F, member } = await fb();
+    try {
+      const snap = await F.getDoc(member(n));
+      return snap.exists() && snap.data().active ? shape(snap.data()) : null;
+    } catch (e) {
+      // The rules refuse unknown and inactive numbers alike.
+      if (e?.code === "permission-denied") return null;
+      throw e;
+    }
   },
   async getUser() {
-    const c = await client();
-    const { data } = await c.auth.getSession();
-    return data.session?.user || null;
+    const { auth } = await fb();
+    await auth.authStateReady();
+    return auth.currentUser;
   },
   async onAuthChange(fn) {
-    const c = await client();
-    const { data } = c.auth.onAuthStateChange((_e, session) => fn(session?.user || null));
-    return () => data.subscription.unsubscribe();
+    const { F, auth } = await fb();
+    return F.onAuthStateChanged(auth, (u) => fn(u || null));
   },
   async signIn(email, password) {
-    const c = await client();
-    const { data, error } = await c.auth.signInWithPassword({ email: email.trim(), password });
-    if (error) throw friendly(error);
-    return data.user;
+    const { F, auth } = await fb();
+    const cred = await F.signInWithEmailAndPassword(auth, email.trim(), password);
+    return cred.user;
   },
   async signOut() {
-    const c = await client();
-    await c.auth.signOut();
+    const { F, auth } = await fb();
+    await F.signOut(auth);
   },
+  /* The leave officer is a signed-in user with a document in /admins. */
   async isAdmin() {
-    const c = await client();
-    const { data, error } = await c.rpc("is_admin");
-    if (error) throw friendly(error);
-    return !!data;
+    const { F, auth, db } = await fb();
+    if (!auth.currentUser) return false;
+    const snap = await F.getDoc(F.doc(db, "admins", auth.currentUser.uid));
+    return snap.exists();
   },
   async listMembers() {
-    const c = await client();
-    const { data, error } = await c.from("employees").select(MEMBER_SELECT).order("full_name").limit(5000);
-    if (error) throw friendly(error);
-    return data.map(shape);
+    const { F, db } = await fb();
+    const snap = await F.getDocs(F.collection(db, "members"));
+    return snap.docs.map((d) => shape(d.data())).sort((a, b) => a.full_name.localeCompare(b.full_name));
   },
   async getMember(empNo) {
-    const c = await client();
-    const { data, error } = await c.from("employees").select(MEMBER_SELECT).eq("emp_no", empNo).maybeSingle();
-    if (error) throw friendly(error);
-    return shape(data);
+    const { F, member } = await fb();
+    const snap = await F.getDoc(member(empNo));
+    return snap.exists() ? shape(snap.data()) : null;
   },
-  /* Add (original = null) or change a member's details. */
+  /* Add (original = null) or change a member's details. A new number moves
+     the whole record, leave included, to a document under that number. */
   async saveMember(original, f) {
-    const c = await client();
-    const row = { emp_no: normaliseEmpNo(f.emp_no), full_name: f.full_name.trim(), rank: f.rank.trim() || null, station: f.station.trim() || null, active: f.active !== false };
-    const q = original ? c.from("employees").update(row).eq("emp_no", original) : c.from("employees").insert(row);
-    const { error } = await q;
-    if (error) throw friendly(error);
-    return row.emp_no;
+    const { F, db, member } = await fb();
+    const emp_no = normaliseEmpNo(f.emp_no);
+    const fields = detailFields(f);
+    if (original === emp_no) {
+      await F.updateDoc(member(emp_no), { ...fields, updated_at: F.serverTimestamp() });
+      return emp_no;
+    }
+    await F.runTransaction(db, async (tx) => {
+      const clash = await tx.get(member(emp_no));
+      if (clash.exists()) throw new AppError("That employment number is already in use.");
+      if (!original) {
+        tx.set(member(emp_no), { emp_no, ...fields, entitlements: {}, entries: {}, created_at: F.serverTimestamp(), updated_at: F.serverTimestamp() });
+        return;
+      }
+      const old = await tx.get(member(original));
+      if (!old.exists()) throw new AppError("That member no longer exists. Reload the list.");
+      tx.set(member(emp_no), { ...old.data(), emp_no, ...fields, updated_at: F.serverTimestamp() });
+      tx.delete(member(original));
+    });
+    return emp_no;
   },
   async deleteMember(empNo) {
-    const c = await client();
-    const { error } = await c.from("employees").delete().eq("emp_no", empNo);
-    if (error) throw friendly(error);
+    const { F, member } = await fb();
+    await F.deleteDoc(member(empNo));
   },
   /* `days` has sick_days, dept_days and vac_days (null = not set). */
   async saveAllowance(empNo, year, days) {
-    const c = await client();
-    const { error } = await c
-      .from("leave_entitlements")
-      .upsert({ emp_no: empNo, year, sick_days: days.sick_days, dept_days: days.dept_days, vac_days: days.vac_days }, { onConflict: "emp_no,year" });
-    if (error) throw friendly(error);
+    const { F, member } = await fb();
+    await F.updateDoc(member(empNo), new F.FieldPath("entitlements", String(year)), allowanceCols(days), "updated_at", F.serverTimestamp());
   },
   /* Save many members' allowances at once: full rows from logic.bulkRows(). */
   async bulkAllowance(rows) {
-    if (!rows.length) return;
-    const c = await client();
-    const { error } = await c.from("leave_entitlements").upsert(rows, { onConflict: "emp_no,year" });
-    if (error) throw friendly(error);
+    const { F, db, member } = await fb();
+    for (let i = 0; i < rows.length; i += BATCH) {
+      const b = F.writeBatch(db);
+      for (const r of rows.slice(i, i + BATCH))
+        b.update(member(r.emp_no), new F.FieldPath("entitlements", String(r.year)), allowanceCols(r), "updated_at", F.serverTimestamp());
+      await b.commit();
+    }
   },
   async saveEntry(empNo, e) {
-    const c = await client();
-    const row = { emp_no: empNo, kind: e.kind, start_date: e.start_date, end_date: e.end_date, days: Number(e.days), certified: e.kind === "sick" && !!e.certified, note: e.note.trim() || null };
-    const q = e.id ? c.from("leave_entries").update(row).eq("id", e.id) : c.from("leave_entries").insert(row);
-    const { error } = await q;
-    if (error) throw friendly(error);
+    const { F, member } = await fb();
+    await F.updateDoc(member(empNo), new F.FieldPath("entries", e.id || newId()), entryRow(e), "updated_at", F.serverTimestamp());
   },
-  async deleteEntry(id) {
-    const c = await client();
-    const { error } = await c.from("leave_entries").delete().eq("id", id);
-    if (error) throw friendly(error);
+  async deleteEntry(empNo, id) {
+    const { F, member } = await fb();
+    await F.updateDoc(member(empNo), new F.FieldPath("entries", id), F.deleteField(), "updated_at", F.serverTimestamp());
+  },
+  /* Add many new members (from a CSV, or a backup with their allowances and
+     leave). If any number already exists, the rules refuse the batch it's
+     in and nothing in that batch is saved. */
+  async importMembers(list) {
+    const { F, db, member } = await fb();
+    let added = 0;
+    for (let i = 0; i < list.length; i += BATCH) {
+      const b = F.writeBatch(db);
+      const part = list.slice(i, i + BATCH);
+      for (const m of part)
+        b.set(member(m.emp_no), { ...fullRecord(m), created_at: F.serverTimestamp(), updated_at: F.serverTimestamp() });
+      try {
+        await b.commit();
+      } catch (e) {
+        if (e?.code !== "permission-denied") throw e;
+        throw new AppError(
+          `${added ? `${added} added, then stopped` : "Nobody added"}: some of these numbers are already in use. Reload the list and import again; members already here are skipped.`,
+        );
+      }
+      added += part.length;
+    }
+    return added;
   },
 };
 
@@ -173,7 +244,7 @@ const supabaseBackend = {
 const DEMO_KEY = "lt:demo:v2"; // v2: JFB numbers and vacation leave
 const SESSION_KEY = "lt:demo:session";
 const wait = (ms = 350) => new Promise((r) => setTimeout(r, ms));
-const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+const uid = newId;
 
 function seed() {
   const y = new Date().getFullYear();
@@ -274,7 +345,7 @@ const demoBackend = {
     const list = load();
     const emp_no = normaliseEmpNo(f.emp_no);
     if (list.some((x) => x.emp_no === emp_no && x.emp_no !== original)) throw new AppError("That employment number is already in use.");
-    const fields = { emp_no, full_name: f.full_name.trim(), rank: f.rank.trim(), station: f.station.trim(), active: f.active !== false };
+    const fields = { emp_no, ...detailFields(f) };
     if (original) {
       const m = list.find((x) => x.emp_no === original);
       if (!m) throw new AppError("That member no longer exists.");
@@ -320,21 +391,34 @@ const demoBackend = {
     await wait(250);
     const list = load();
     const m = list.find((x) => x.emp_no === empNo);
-    const row = { kind: e.kind, start_date: e.start_date, end_date: e.end_date, days: Number(e.days), certified: e.kind === "sick" && !!e.certified, note: e.note.trim() };
+    const row = entryRow(e);
     if (e.id) Object.assign(m.entries.find((x) => x.id === e.id), row);
     else m.entries.push({ id: uid(), ...row });
     touch(m);
     save(list);
   },
-  async deleteEntry(id) {
+  async deleteEntry(empNo, id) {
     await wait(200);
     const list = load();
-    const m = list.find((x) => x.entries.some((e) => e.id === id));
+    const m = list.find((x) => x.emp_no === empNo);
     if (m) {
       m.entries = m.entries.filter((e) => e.id !== id);
       touch(m);
       save(list);
     }
+  },
+  async importMembers(rows) {
+    await wait(400);
+    const list = load();
+    const taken = rows.find((r) => list.some((x) => x.emp_no === r.emp_no));
+    if (taken) throw new AppError(`${taken.emp_no} is already in use. Reload the list and import again.`);
+    for (const r of rows) {
+      const m = shape(fullRecord(r));
+      touch(m);
+      list.push(m);
+    }
+    save(list);
+    return rows.length;
   },
   /* Demo only: put the made-up members back. */
   async reset() {
@@ -342,7 +426,7 @@ const demoBackend = {
   },
 };
 
-const backend = DEMO ? demoBackend : supabaseBackend;
+const backend = DEMO ? demoBackend : firebaseBackend;
 // Every call hands back a plain-English AppError on failure.
 export const api = Object.fromEntries(
   Object.entries(backend).map(([k, fn]) => [

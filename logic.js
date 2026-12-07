@@ -14,10 +14,10 @@ export const KIND_KEYS = Object.keys(KINDS);
 export const TZ = "America/Jamaica";
 
 /* Employment numbers are JFB, the two-digit year the member joined, then
-   their number: JFB14027 joined in 2014. The database checks the same
-   pattern (supabase/schema.sql). */
+   three more digits: JFB14027 joined in 2014. The database rules check the
+   same pattern (firebase/firestore.rules). */
 export const EMP_PREFIX = "JFB";
-export const EMP_RE = /^JFB[0-9]{3,6}$/;
+export const EMP_RE = /^JFB[0-9]{5}$/;
 
 /* As typed → as stored: no spaces or dashes, upper case, and JFB added
    when only the digits were typed ("14027" → "JFB14027"). */
@@ -205,6 +205,50 @@ export function initials(name) {
   return (first + last).toUpperCase();
 }
 
+/* ----- ranks ----- */
+/* Ranks are typed by the officer, so "Cpl.", "cpl" and " Cpl " count as one. */
+export function rankKey(r) {
+  return String(r ?? "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/\.$/, "")
+    .toLowerCase();
+}
+/* The ranks in use, A–Z, each with its members and the spelling most of
+   them have. Members with no rank aren't in any group. */
+export function ranksOf(members) {
+  const groups = new Map();
+  for (const m of members || []) {
+    const key = rankKey(m.rank);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, { key, spellings: new Map(), members: [] });
+    const g = groups.get(key);
+    const spelt = String(m.rank).trim().replace(/\s+/g, " ");
+    g.spellings.set(spelt, (g.spellings.get(spelt) || 0) + 1);
+    g.members.push(m);
+  }
+  return [...groups.values()]
+    .map((g) => ({ key: g.key, label: [...g.spellings].sort((a, b) => b[1] - a[1])[0][0], members: g.members }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+/* The allowance most of these members have for `year`, e.g. what most
+   Firefighters get, or null if none of them has one. Ties go to the first. */
+export function commonAllowance(members, year) {
+  const seen = new Map();
+  for (const m of members || []) {
+    const ent = (m.entitlements || []).find((e) => +e.year === +year);
+    if (!ent) continue;
+    const vals = Object.fromEntries(KIND_KEYS.map((k) => [KINDS[k].col, ent[KINDS[k].col] ?? null]));
+    if (Object.values(vals).every((v) => v == null)) continue;
+    const key = JSON.stringify(vals);
+    if (!seen.has(key)) seen.set(key, { vals, count: 0 });
+    seen.get(key).count++;
+  }
+  let best = null;
+  for (const v of seen.values()) if (!best || v.count > best.count) best = v;
+  return best && { ...best.vals, count: best.count };
+}
+
 /* Members matching a search box: name, employment number, rank or station. */
 export function matches(member, q) {
   const s = String(q || "").trim().toLowerCase();
@@ -212,6 +256,130 @@ export function matches(member, q) {
   return [member.full_name, member.emp_no, member.rank, member.station]
     .filter(Boolean)
     .some((v) => String(v).toLowerCase().includes(s));
+}
+
+/* ----- importing and exporting ----- */
+/* CSV text → rows of cells. Handles "quoted, cells", "" inside quotes and
+   rows pasted from a spreadsheet (tab-separated). Blank rows are dropped. */
+export function parseCsv(text) {
+  const src = String(text ?? "").replace(/^\uFEFF/, "");
+  const first = src.split(/\r?\n/, 1)[0];
+  const sep = (first.match(/\t/g) || []).length > (first.match(/,/g) || []).length ? "\t" : ",";
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (src[i + 1] === '"') (cell += '"'), i++;
+      else quoted = false;
+    } else if (c === '"' && cell === "") quoted = true;
+    else if (c === sep) row.push(cell), (cell = "");
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && src[i + 1] === "\n") i++;
+      row.push(cell), rows.push(row), (row = []), (cell = "");
+    } else cell += c;
+  }
+  if (cell !== "" || row.length) row.push(cell), rows.push(row);
+  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+}
+
+const HEADINGS = {
+  emp_no: ["empno", "employmentnumber", "employmentno", "number"],
+  full_name: ["fullname", "name"],
+  rank: ["rank"],
+  station: ["station"],
+};
+/* New members from a CSV or pasted rows: employment number, full name, rank,
+   station. A heading row is optional (columns are then found by name, in any
+   order). Members already in `existing` (employment numbers) are skipped.
+   Returns { add, skipped, problems }, problems as "Line 3: …". */
+export function membersFromCsv(text, existing = []) {
+  const rows = parseCsv(text);
+  const out = { add: [], skipped: 0, problems: [] };
+  if (!rows.length) return out;
+  const head = rows[0].map((h) => h.toLowerCase().replace(/[^a-z]/g, ""));
+  const hasHead = head.some((h) => Object.values(HEADINGS).some((alts) => alts.includes(h)));
+  const col = hasHead
+    ? Object.fromEntries(Object.entries(HEADINGS).map(([k, alts]) => [k, head.findIndex((h) => alts.includes(h))]))
+    : { emp_no: 0, full_name: 1, rank: 2, station: 3 };
+  if (col.emp_no < 0 || col.full_name < 0) {
+    out.problems.push("Line 1: couldn't find the employment number and name columns.");
+    return out;
+  }
+  const have = new Set(existing), seen = new Set();
+  rows.slice(hasHead ? 1 : 0).forEach((r, i) => {
+    const line = i + (hasHead ? 2 : 1);
+    const get = (k) => (col[k] >= 0 ? String(r[col[k]] ?? "").trim().replace(/\s+/g, " ") : "");
+    const emp_no = normaliseEmpNo(get("emp_no")), full_name = get("full_name"), rank = get("rank"), station = get("station");
+    let bad = "";
+    if (!isValidEmpNo(emp_no)) bad = `“${get("emp_no")}” isn't JFB and 5 digits.`;
+    else if (!full_name) bad = "no name.";
+    else if (full_name.length > 120 || rank.length > 60 || station.length > 60) bad = "a name, rank or station is too long.";
+    else if (seen.has(emp_no)) bad = `${emp_no} is in the list twice.`;
+    if (bad) return out.problems.push(`Line ${line}: ${bad}`);
+    seen.add(emp_no);
+    if (have.has(emp_no)) return out.skipped++;
+    out.add.push({ emp_no, full_name, rank, station, active: true });
+  });
+  return out;
+}
+
+/* A backup made by "Download" → the members in it that aren't in
+   `existing`, with their allowances and leave, checked. */
+export function membersFromBackup(text, existing = []) {
+  const out = { add: [], skipped: 0, problems: [] };
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    out.problems.push("This isn't a Leave Tracker backup.");
+    return out;
+  }
+  const list = Array.isArray(data?.members) ? data.members : null;
+  if (!list) {
+    out.problems.push("This isn't a Leave Tracker backup.");
+    return out;
+  }
+  const have = new Set(existing), seen = new Set();
+  const day = (v) => v == null || (typeof v === "number" && v >= 0 && v <= 366 && roundHalf(v) === v);
+  list.forEach((m, i) => {
+    const who = `Member ${i + 1}${m?.emp_no ? ` (${m.emp_no})` : ""}`;
+    const emp_no = normaliseEmpNo(m?.emp_no);
+    if (!isValidEmpNo(emp_no) || !String(m?.full_name || "").trim()) return out.problems.push(`${who}: no valid number or name.`);
+    if (seen.has(emp_no)) return out.problems.push(`${who}: in the backup twice.`);
+    seen.add(emp_no);
+    const entitlements = Array.isArray(m.entitlements) ? m.entitlements : [];
+    const entries = Array.isArray(m.entries) ? m.entries : [];
+    if (entitlements.some((e) => !(+e.year >= 2000 && +e.year <= 2100) || !KIND_KEYS.every((k) => day(e[KINDS[k].col]))))
+      return out.problems.push(`${who}: an allowance isn't right.`);
+    const badEntry = entries.find((e) => checkEntry({ ...e, days: Number(e.days) }));
+    if (badEntry) return out.problems.push(`${who}: leave from ${badEntry.start_date || "?"} isn't right.`);
+    if (have.has(emp_no)) return out.skipped++;
+    out.add.push({
+      emp_no,
+      full_name: String(m.full_name).trim(),
+      rank: String(m.rank || "").trim(),
+      station: String(m.station || "").trim(),
+      active: m.active !== false,
+      entitlements,
+      entries,
+    });
+  });
+  return out;
+}
+
+const csvCell = (v) => {
+  const t = String(v ?? "");
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+/* Every leave entry, one row each, for a spreadsheet. */
+export function leaveCsv(members) {
+  const rows = [["emp_no", "full_name", "rank", "station", "active", "kind", "start_date", "end_date", "days", "medical_certificate", "note"]];
+  for (const m of [...(members || [])].sort((a, b) => a.full_name.localeCompare(b.full_name)))
+    for (const e of [...(m.entries || [])].sort((a, b) => (a.start_date < b.start_date ? -1 : 1)))
+      rows.push([m.emp_no, m.full_name, m.rank, m.station, m.active ? "yes" : "no", e.kind, e.start_date, e.end_date, e.days, e.certified ? "yes" : "", e.note]);
+  return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
 /* Check a leave entry before it's saved; returns an error message or "". */
