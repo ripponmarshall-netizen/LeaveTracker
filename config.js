@@ -5,7 +5,7 @@
    public: the function itself checks the officer's sign-in. Never put a
    database connection string here. */
 window.LT_CONFIG = {
-  api: "",
+  api: "https://br-soft-cloud-bet06gzh-api.compute.c-9.us-east-2.aws.neon.tech",
 
   // Who members should speak to about their record (shown on every record).
   contact: "the Divisional leave officer",
