@@ -206,12 +206,14 @@ export function initials(name) {
 }
 
 /* ----- ranks ----- */
-/* The Brigade's ranks, lowest first. `abbr` is what a member's record
-   holds and shows; `id` files each rank's allowance and must never change.
-   To add a rank, add a line in its place. */
+/* The Brigade's ranks in the Division, lowest first; Supt. is the highest
+   here. `abbr` is what a member's record holds and shows; `id` files each
+   rank's allowance and must never change. To add a rank, add a line in its
+   place. */
 export const RANKS = [
   { id: "ffr", abbr: "F/Fr.", name: "Firefighter" },
   { id: "lcpl", abbr: "L/Cpl.", name: "Lance Corporal" },
+  { id: "cpl", abbr: "Cpl.", name: "Corporal" },
   { id: "sgt", abbr: "Sgt.", name: "Sergeant" },
   { id: "do", abbr: "D/O.", name: "District Officer" },
   { id: "asupt", abbr: "Asst. Supt.", name: "Assistant Superintendent" },
@@ -220,7 +222,7 @@ export const RANKS = [
 const squash = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 /* Typed or imported text → one of RANKS, or null. Takes the short form or
    the full name, whatever the case, spacing or dots: "F/Fr.", "FFR",
-   "firefighter", "Lance Corporal", "Asst Supt". */
+   "firefighter", "Lance Corporal", "Cpl", "Asst Supt". */
 export function findRank(text) {
   const s = squash(text);
   if (!s) return null;

@@ -43,7 +43,7 @@ Leave officer → **Import members** → choose a CSV file, or copy the rows fro
 
 ### Ranks
 
-Lowest first: **F/Fr.** Firefighter, **L/Cpl.** Lance Corporal, **Sgt.** Sergeant, **D/O.** District Officer, **Asst. Supt.** Assistant Superintendent, **Supt.** Superintendent. The leave officer picks one under a member's **Details**; nobody else can change a rank. To add a rank, add a line to `RANKS` in `logic.js`, in its place in the order.
+Lowest first: **F/Fr.** Firefighter, **L/Cpl.** Lance Corporal, **Cpl.** Corporal, **Sgt.** Sergeant, **D/O.** District Officer, **Asst. Supt.** Assistant Superintendent, **Supt.** Superintendent (the highest in the Division). The leave officer picks one under a member's **Details**; nobody else can change a rank. To add a rank, add a line to `RANKS` in `logic.js`, in its place in the order.
 
 ### Allowances by rank
 
