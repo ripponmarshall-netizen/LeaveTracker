@@ -23,7 +23,16 @@ attachDatabasePool(pool);
 
 const TOKEN_HOURS = 12;
 const MAX_FAILURES = 5; // per email, per 15 minutes
+
+/* The allowance columns and kinds of leave come from logic.js, so the SQL
+   can't drift from the app. They're fixed names, never user input.
+   A database made before v2.0 also has vac_days columns and vacation
+   entries: they're never read, so they never reach anyone. */
 const COLS = KIND_KEYS.map((k) => KINDS[k].col);
+const COL_LIST = COLS.join(", ");
+const KIND_LIST = KIND_KEYS.map((k) => `'${k}'`).join(", ");
+const params = (from) => COLS.map((_, i) => `$${from + i}`).join(", ");
+const vals = (a) => COLS.map((c) => a[c]);
 
 /* ------------------------------------------------------------ helpers */
 class Problem extends Error {
@@ -99,9 +108,9 @@ function entry(e) {
 
 async function putAllowance(c, emp, y, a) {
   await c.query(
-    `insert into entitlements (emp_no, year, sick_days, dept_days, vac_days) values ($1, $2, $3, $4, $5)
-     on conflict (emp_no, year) do update set sick_days = excluded.sick_days, dept_days = excluded.dept_days, vac_days = excluded.vac_days`,
-    [emp, y, a.sick_days, a.dept_days, a.vac_days],
+    `insert into entitlements (emp_no, year, ${COL_LIST}) values ($1, $2, ${params(3)})
+     on conflict (emp_no, year) do update set ${COLS.map((col) => `${col} = excluded.${col}`).join(", ")}`,
+    [emp, y, ...vals(a)],
   );
 }
 async function putEntry(c, emp, id, e) {
@@ -118,11 +127,11 @@ async function putEntry(c, emp, id, e) {
 /* Members as the app shapes them: allowances and leave as lists. */
 const MEMBER_SQL = `
   select m.emp_no, m.full_name, m.rank, m.station, m.active, m.created_at, m.updated_at,
-    coalesce((select json_agg(json_build_object('year', e.year, 'sick_days', e.sick_days, 'dept_days', e.dept_days, 'vac_days', e.vac_days) order by e.year desc)
+    coalesce((select json_agg(json_build_object('year', e.year, ${COLS.map((col) => `'${col}', e.${col}`).join(", ")}) order by e.year desc)
               from entitlements e where e.emp_no = m.emp_no), '[]') as entitlements,
     coalesce((select json_agg(json_build_object('id', x.id, 'kind', x.kind, 'start_date', x.start_date, 'end_date', x.end_date,
                 'days', x.days, 'certified', x.certified, 'note', x.note) order by x.start_date desc)
-              from entries x where x.emp_no = m.emp_no), '[]') as entries
+              from entries x where x.emp_no = m.emp_no and x.kind in (${KIND_LIST})), '[]') as entries
   from members m`;
 async function member(c, emp) {
   const { rows } = await c.query(`${MEMBER_SQL} where m.emp_no = $1`, [emp]);
@@ -265,7 +274,7 @@ app.put("/officer/members/:emp/allowances/:year", async (c) => {
   return c.json({ ok: true });
 });
 
-// Many allowances at once: [{ emp_no, year, sick_days, dept_days, vac_days }].
+// Many allowances at once: [{ emp_no, year, sick_days, dept_days }].
 async function putRows(t, rows) {
   if (!Array.isArray(rows) || rows.length > 5000) throw bad("Too many allowances at once.");
   for (const r of rows) {
@@ -323,7 +332,7 @@ app.post("/officer/import", async (c) => {
 });
 
 app.get("/officer/rank-allowances", async (c) => {
-  const { rows } = await pool.query("select rank_id, sick_days, dept_days, vac_days from rank_allowances");
+  const { rows } = await pool.query(`select rank_id, ${COL_LIST} from rank_allowances`);
   return c.json({ ranks: Object.fromEntries(rows.map(({ rank_id, ...a }) => [rank_id, a])) });
 });
 // The whole table, and any members' allowances that follow it, in one go.
@@ -334,8 +343,7 @@ app.put("/officer/rank-allowances", async (c) => {
   await tx(async (t) => {
     await t.query("delete from rank_allowances");
     for (const [id, a] of Object.entries(table))
-      await t.query("insert into rank_allowances (rank_id, sick_days, dept_days, vac_days) values ($1, $2, $3, $4)",
-        [id, a.sick_days, a.dept_days, a.vac_days]);
+      await t.query(`insert into rank_allowances (rank_id, ${COL_LIST}) values ($1, ${params(2)})`, [id, ...vals(a)]);
     await putRows(t, rows);
   });
   return c.json({ ok: true });

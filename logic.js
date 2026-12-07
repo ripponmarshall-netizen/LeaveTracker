@@ -2,11 +2,12 @@
    No DOM and no network, so `node logic.test.js` can check all of it. */
 
 /* The kinds of leave, in the order they're shown. `col` is the allowance
-   column in leave_entitlements; `cls` tints tiles, pills and rows. */
+   column in the entitlements table; `cls` tints tiles, pills and rows.
+   Vacation leave was tracked until v2.0. Older databases and backups may
+   still hold it: the API leaves it out and a restore skips it. */
 export const KINDS = {
-  sick: { label: "Sick leave", short: "Sick", tab: "Sick", letter: "S", col: "sick_days", cls: "" },
+  sick: { label: "Sick leave", short: "Sick", tab: "Sick", letter: "S", col: "sick_days", cls: "is-sick" },
   departmental: { label: "Departmental leave", short: "Departmental", tab: "Dept.", letter: "D", col: "dept_days", cls: "is-dept" },
-  vacation: { label: "Vacation leave", short: "Vacation", tab: "Vacation", letter: "V", col: "vac_days", cls: "is-vac" },
 };
 export const KIND_KEYS = Object.keys(KINDS);
 
@@ -95,7 +96,7 @@ export function yearsFor(record, now = new Date()) {
 /* What a record comes to in one year: for each kind of leave, the days
    allowed, taken and left, and the leave itself (newest first). `allowed`
    is null when no allowance of that kind has been set for that year.
-   `kinds` lists the three in display order. */
+   `kinds` lists them in display order. */
 export function summarise(record, year) {
   const ent = (record?.entitlements || []).find((e) => +e.year === +year) || null;
   const entries = (record?.entries || [])
@@ -175,7 +176,8 @@ export function fmtStamp(iso) {
     .toLowerCase();
   return `${date} at ${time}`;
 }
-/* "today", "yesterday", "3 days ago", "2 weeks ago", "4 months ago". */
+/* "today", "yesterday", "3 days ago", "2 weeks ago", "1 month ago",
+   "4 months ago", "2 years ago". */
 export function fmtAgo(iso, now = new Date()) {
   const then = todayISO(new Date(iso)), today = todayISO(now);
   const days = daysInclusive(then, today) - 1;
@@ -185,7 +187,7 @@ export function fmtAgo(iso, now = new Date()) {
   if (days < 14) return `${days} days ago`;
   if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
   const months = Math.floor(days / 30.44);
-  if (months < 24) return `${months} months ago`;
+  if (months < 24) return months === 1 ? "1 month ago" : `${months} months ago`;
   return `${Math.floor(days / 365.25)} years ago`;
 }
 /* Not touched in this many days: the record shows a "may be out of date" mark. */
@@ -236,7 +238,7 @@ export function rankLabel(text) {
 
 /* ----- allowances by rank -----
    The officer keeps one allowance per rank ({ rankId: { sick_days,
-   dept_days, vac_days } }). Members' own allowances are still saved on
+   dept_days } }). Members' own allowances are still saved on
    their records, per year, so each one can differ (days carried forward). */
 const COLS = KIND_KEYS.map((k) => KINDS[k].col);
 const pickCols = (a) => Object.fromEntries(COLS.map((c) => [c, a?.[c] ?? null]));
@@ -292,6 +294,33 @@ export function checkRankTable(t) {
     if (hasAllowance(a)) out[id] = pickCols(a);
   }
   return out;
+}
+
+/* The officer's list in a chosen order. `key` is "name", "rank" (by the
+   order of RANKS), "station", "updated", or a kind of leave (days left in
+   `year`). `dir` is 1 or -1. Blanks (no rank on the list, no station, no
+   allowance set) go last either way; ties go A–Z by name. */
+export function sortMembers(list, key = "name", dir = 1, year = currentYear()) {
+  const byName = (a, b) => String(a.full_name).localeCompare(String(b.full_name));
+  const val = (m) => {
+    if (key === "name") return String(m.full_name);
+    if (KINDS[key]) return summarise(m, year)[key].left;
+    if (key === "rank") {
+      const r = findRank(m.rank);
+      return r ? RANKS.indexOf(r) : null;
+    }
+    if (key === "station") return String(m.station || "").trim().toLowerCase() || null;
+    if (key === "updated") return m.updated_at || null;
+    return null;
+  };
+  return (list || [])
+    .map((m) => ({ m, v: val(m) }))
+    .sort((a, b) => {
+      if (a.v == null || b.v == null) return a.v == null && b.v == null ? byName(a.m, b.m) : a.v == null ? 1 : -1;
+      const c = typeof a.v === "string" ? a.v.localeCompare(b.v) : a.v - b.v;
+      return c ? dir * c : byName(a.m, b.m);
+    })
+    .map((x) => x.m);
 }
 
 /* Members matching a search box: name, employment number, rank or station. */
@@ -373,9 +402,10 @@ export function membersFromCsv(text, existing = []) {
 }
 
 /* A backup made by "Download" → the members in it that aren't in
-   `existing`, with their allowances and leave, checked. */
+   `existing`, with their allowances and leave, checked. Vacation leave in
+   a backup from before v2.0 is left out; `dropped` counts it. */
 export function membersFromBackup(text, existing = []) {
-  const out = { add: [], skipped: 0, problems: [], rankAllowances: null };
+  const out = { add: [], skipped: 0, dropped: 0, problems: [], rankAllowances: null };
   let data;
   try {
     data = JSON.parse(text);
@@ -401,12 +431,14 @@ export function membersFromBackup(text, existing = []) {
     if (seen.has(emp_no)) return out.problems.push(`${who}: in the backup twice.`);
     seen.add(emp_no);
     const entitlements = Array.isArray(m.entitlements) ? m.entitlements : [];
-    const entries = Array.isArray(m.entries) ? m.entries : [];
+    const allEntries = Array.isArray(m.entries) ? m.entries : [];
+    const entries = allEntries.filter((e) => e?.kind !== "vacation");
     if (entitlements.some((e) => !(+e.year >= 2000 && +e.year <= 2100) || !KIND_KEYS.every((k) => day(e[KINDS[k].col]))))
       return out.problems.push(`${who}: an allowance isn't right.`);
     const badEntry = entries.find((e) => checkEntry({ ...e, days: Number(e.days) }));
     if (badEntry) return out.problems.push(`${who}: leave from ${badEntry.start_date || "?"} isn't right.`);
     if (have.has(emp_no)) return out.skipped++;
+    out.dropped += allEntries.length - entries.length;
     out.add.push({
       emp_no,
       full_name: String(m.full_name).trim(),
@@ -435,7 +467,7 @@ export function leaveCsv(members) {
 
 /* Check a leave entry before it's saved; returns an error message or "". */
 export function checkEntry(e) {
-  if (!KINDS[e.kind]) return "Choose sick, departmental or vacation leave.";
+  if (!KINDS[e.kind]) return "Choose sick or departmental leave.";
   if (!parseDate(e.start_date)) return "Enter the first day of leave.";
   if (!parseDate(e.end_date)) return "Enter the last day of leave.";
   if (e.end_date < e.start_date) return "The last day can't be before the first.";

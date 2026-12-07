@@ -1,8 +1,8 @@
 # Leave Tracker · Portland Division, JFB
 
-A small web app for tracking **sick**, **departmental** and **vacation leave** in the Portland Division of the Jamaica Fire Brigade.
+A small web app for tracking **sick** and **departmental leave** in the Portland Division of the Jamaica Fire Brigade. It works on a phone and on a computer.
 
-- **Members** type their employment number (JFB and the digits after it) and see their own record: days allowed, taken and left for each kind of leave, every spell of leave with its dates, and **the date and time the record was last updated**.
+- **Members** type their employment number (JFB and the digits after it) and see their own record: days allowed, taken and left for each kind of leave, every spell of leave with its dates, and **the date and time the record was last updated**. On a shared computer the number isn't remembered unless they switch **Remember my number** on.
 - **The leave officer** (one account) signs in to add members, set each year's allowances and record leave. Every change moves the "updated" date the member sees.
 
 It uses the same theme and motion as the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator) (dark and light themes, spring animations, pull-down sheets), but not its loading-screen animation. There's no build step: the files in this repo are the site.
@@ -52,7 +52,7 @@ Lowest first: **F/Fr.** Firefighter, **L/Cpl.** Lance Corporal, **Cpl.** Corpora
 
 ### Allowances by rank
 
-Leave officer → **Rank allowances**: one row per rank, with the days of sick, departmental and vacation leave a year. Change them whenever the allotment changes, then **Save rank allowances**.
+Leave officer → **Rank allowances**: one row per rank, with the days of sick and departmental leave a year. Change them whenever the allotment changes, then **Save rank allowances**.
 
 - **Changing a rank's figures** moves everyone of that rank who's on the old figures to the new ones, for this year and any later year already given out. Anyone with their own figures (days carried forward, say) is left alone, and past years never change. It tells you how many before you save.
 - **Each new year:** under **Give them out for**, pick the year → **Give N members their 2027 allowance**. It only fills in what members don't have yet, so carried-forward days already entered are kept.
@@ -60,9 +60,21 @@ Leave officer → **Rank allowances**: one row per rank, with the days of sick, 
 - **One member different:** open them → **Allowance** → type their figures → Save. From then on they count as having their own figures.
 - Members with no rank, or one not on the list, are given theirs one by one.
 
+### On a computer
+
+The same site works in any desktop browser; nothing to install.
+
+- **Members:** the record shows the balance and the leave list side by side.
+- **Leave officer:** totals and buttons sit in a column on the left, members in a table on the right. Click a column heading (Member, Rank, Station, Sick left, Dept. left, Updated) to sort; click again to reverse. Press **/** to jump to the search box. A member opens in a panel on the right, so the list stays in view.
+- Number boxes ignore the mouse wheel, so scrolling past one won't change an allowance by accident.
+
 ### Backups
 
 Leave officer → **Download** → **Backup of everything** saves one file with every member, allowance and leave entry, and the rank allowances. Do it monthly and keep it in Files or iCloud Drive. To restore, choose that file under **Import members**: anyone missing is put back with their leave, and the rank allowances too if none are set. **All leave as a spreadsheet** gives one row per spell of leave for Numbers, Excel or Google Sheets. Both include sick leave, so keep them as carefully as the paper records.
+
+### Upgrading from v1 (vacation leave removed)
+
+v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply stops reading the old vacation columns and entries, so the live database keeps working without any SQL. If you want the vacation history, **Download → Backup of everything** before merging: backups made after the upgrade leave vacation out. Once you're sure you don't need it, the optional clean-up is at the bottom of [`neon/schema.sql`](neon/schema.sql). Importing an old backup puts members and their sick and departmental leave back and says how many vacation entries it left out.
 
 ---
 
@@ -70,7 +82,7 @@ Leave officer → **Download** → **Backup of everything** saves one file with 
 
 - **Leave counts toward the year it starts in.** A spell from 30 Dec to 2 Jan counts in full in the earlier year.
 - **Days** fill in as calendar days, first and last day both counted (5–7 March is 3 days). The officer can type a different number, in whole or half days, for days that don't count or half days.
-- **Three kinds of leave:** sick (red), departmental (blue) and vacation (purple), each with its own allowance per year.
+- **Two kinds of leave:** sick (red) and departmental (blue), each with its own allowance per year.
 - **Left = allowed − taken.** If no allowance of a kind is set for a year, the member sees days taken and "No allowance set" for that kind. Over the allowance shows in amber.
 - **Updated** is the last time anything about that person changed: details, an allowance, a leave entry, or a leave entry being deleted. It's shown in Jamaica time. After 45 days without a change the dot turns amber and says recent leave may not be on it yet.
 - Members switched off as **Inactive** (transferred, retired) can't be looked up, but their history is kept. **Delete** removes a member and all their leave for good.
@@ -110,9 +122,9 @@ Leave officer → **Download** → **Backup of everything** saves one file with 
 
 GitHub Actions runs these on every push (`.github/workflows/ci.yml`):
 
-- `node logic.test.js`: employment numbers, day counts, year rules, balances for all three kinds, ranks, allowances by rank (giving out a year, changes following), CSV import, backups, Jamaica-time dates, wording.
+- `node logic.test.js`: employment numbers, day counts, year rules, balances for both kinds, ranks, allowances by rank (giving out a year, changes following), CSV import, backups, Jamaica-time dates, wording.
 - `neon/test/api.test.mjs`: the API against Postgres with `neon/schema.sql`. Sign-in, forged and expired tokens, the public seeing one active member and nothing else, numbers, renumbering, rank allowances saved all together or not at all, import all or nothing, a new password signing out everywhere, the sign-in lockout.
-- `neon/test/app.test.mjs`: the app's own `data.js` and screens in Chromium against that API. Signing in, adding, renumbering, rank allowances, a promotion, leave, import, backup and restore, as the officer and the public.
+- `neon/test/app.test.mjs`: the app's own `data.js` and screens in Chromium against that API. Signing in, adding, renumbering, rank allowances, a promotion, leave, import, backup and restore, as the officer and the public, on a phone-sized and a computer-sized screen.
 
 Then, on `main` only, **deploy-api** puts the API live (see setup step 4).
 

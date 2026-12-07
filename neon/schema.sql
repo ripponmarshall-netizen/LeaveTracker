@@ -25,7 +25,6 @@ create table if not exists entitlements (
   year      int  not null check (year between 2000 and 2100),
   sick_days numeric(4,1) check (sick_days between 0 and 366),
   dept_days numeric(4,1) check (dept_days between 0 and 366),
-  vac_days  numeric(4,1) check (vac_days between 0 and 366),
   primary key (emp_no, year)
 );
 
@@ -33,7 +32,7 @@ create table if not exists entitlements (
 create table if not exists entries (
   id         text primary key,
   emp_no     text not null references members (emp_no) on update cascade on delete cascade,
-  kind       text not null check (kind in ('sick', 'departmental', 'vacation')),
+  kind       text not null check (kind in ('sick', 'departmental')),
   start_date date not null,
   end_date   date not null check (end_date >= start_date),
   days       numeric(4,1) not null check (days > 0 and days <= 366),
@@ -46,8 +45,7 @@ create index if not exists entries_emp_no on entries (emp_no);
 create table if not exists rank_allowances (
   rank_id   text primary key,
   sick_days numeric(4,1) check (sick_days between 0 and 366),
-  dept_days numeric(4,1) check (dept_days between 0 and 366),
-  vac_days  numeric(4,1) check (vac_days between 0 and 366)
+  dept_days numeric(4,1) check (dept_days between 0 and 366)
 );
 
 -- The leave officer(s). Passwords are stored only as bcrypt hashes.
@@ -89,3 +87,16 @@ end $$;
 drop trigger if exists officers_bump_token on officers;
 create trigger officers_bump_token before update on officers
   for each row execute function officers_bump_token();
+
+-- ---------------------------------------------------------------------------
+-- Optional, for a database made before v2.0 (when vacation leave was tracked).
+-- The app no longer reads or shows vacation leave, so the old columns and
+-- rows do no harm where they are. To remove them for good, download a backup
+-- first (Leave officer → Download), then run these four lines on their own.
+-- They can't be undone.
+--
+-- delete from entries where kind = 'vacation';
+-- alter table entries drop constraint if exists entries_kind_check,
+--   add constraint entries_kind_check check (kind in ('sick', 'departmental'));
+-- alter table entitlements drop column if exists vac_days;
+-- alter table rank_allowances drop column if exists vac_days;
