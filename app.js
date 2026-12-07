@@ -123,7 +123,7 @@ function DemoBanner({ admin }) {
       ${admin
         ? html` Sign in with any email and the password <strong>${DEMO_PASSWORD}</strong>.`
         : html` Try employment number <strong>JFB12034</strong>.`}
-      ${" "}Add the Firebase details to <code>config.js</code> to go live.
+      ${" "}Add the API address to <code>config.js</code> to go live.
     </div>
   </div>`;
 }
@@ -444,7 +444,7 @@ function AdminView() {
           <button type="button" class="lt-btn" onClick=${() => setRankDlg(true)} disabled=${!table}><${CalendarIcon} size=${17} /> Rank allowances</button>
         </div>
         ${tableErr && html`<div class="lt-error" style="margin:-2px 0 10px">
-          Rank allowances couldn't load (${tableErr}). If the app was just updated, paste the latest firestore.rules into Firebase (README, step 4), then reload.
+          Rank allowances couldn't load (${tableErr}). Reload to try again.
         </div>`}
         <div class="lt-toolbar is-quiet">
           <button type="button" class="lt-btn" onClick=${() => setImporting(true)} disabled=${members == null}><${UploadIcon} /> Import members</button>

@@ -1,0 +1,162 @@
+/* The API function (neon/api.mjs) against a real Postgres with neon/schema.sql.
+   Run: DATABASE_URL=postgres://… node neon/test/api.test.mjs
+   The database is wiped first, so never point this at the live one. */
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import pg from "pg";
+
+const url = process.env.DATABASE_URL;
+if (!url || /neon\.tech/.test(url)) throw new Error("Set DATABASE_URL to a throwaway local Postgres.");
+const admin = new pg.Client({ connectionString: url });
+await admin.connect();
+await admin.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret cascade");
+await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
+await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8")); // runs twice safely
+await admin.query("insert into officers (email, pass_hash) values ('officer@example.com', crypt('secret123', gen_salt('bf', 4)))");
+
+const { default: app } = await import("../api.mjs");
+let token = "";
+const call = async (method, path, body, tok = token) => {
+  const r = await app.fetch(new Request(`http://api${path}`, {
+    method, headers: { "content-type": "application/json", ...(tok ? { authorization: `Bearer ${tok}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }));
+  return { status: r.status, body: await r.json().catch(() => null), headers: r.headers };
+};
+let n = 0;
+const t = async (name, fn) => {
+  try { await fn(); n++; } catch (e) { console.error("✗", name); throw e; }
+};
+
+await t("CORS and the front door", async () => {
+  const pre = await app.fetch(new Request("http://api/officer/members", { method: "OPTIONS" }));
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get("access-control-allow-origin"), "*");
+  assert.equal((await call("GET", "/")).body.ok, true);
+});
+
+await t("signing in", async () => {
+  assert.equal((await call("POST", "/auth/sign-in", { email: "officer@example.com", password: "nope" })).status, 401);
+  assert.equal((await call("POST", "/auth/sign-in", { email: "", password: "" })).status, 400);
+  const ok = await call("POST", "/auth/sign-in", { email: " Officer@Example.com ", password: "secret123" });
+  assert.equal(ok.status, 200);
+  token = ok.body.token;
+  assert.equal((await call("GET", "/officer/me")).body.email, "officer@example.com");
+});
+
+await t("no token, a bad token or a forged one gets nothing", async () => {
+  assert.equal((await call("GET", "/officer/members", undefined, "")).status, 401);
+  assert.equal((await call("GET", "/officer/members", undefined, "abc.def.ghi")).status, 401);
+  const [h, p] = token.split(".");
+  const forged = `${h}.${Buffer.from(JSON.stringify({ sub: "1", v: 1, exp: 9e9 })).toString("base64url")}.${token.split(".")[2]}`;
+  assert.equal((await call("GET", "/officer/members", undefined, forged)).status, 401);
+  assert.equal((await call("PUT", "/officer/rank-allowances", { ranks: {} }, "")).status, 401);
+  assert.equal((await call("POST", "/officer/import", { members: [] }, "")).status, 401);
+});
+
+await t("members: add, change, numbers checked, leave and allowances", async () => {
+  const ff = { full_name: "Kerry-Ann  Brown", rank: "F/Fr.", station: "Port Antonio", active: true };
+  assert.equal((await call("POST", "/officer/members", { emp_no: "14027", ...ff })).body.emp_no, "JFB14027");
+  assert.equal((await call("POST", "/officer/members", { emp_no: "JFB14027", ...ff })).status, 409);
+  assert.equal((await call("POST", "/officer/members", { emp_no: "JFB1402", ...ff })).status, 400);
+  assert.equal((await call("POST", "/officer/members", { emp_no: "JFB14028", ...ff, full_name: "  " })).status, 400);
+  assert.equal((await call("PUT", "/officer/members/JFB14027/allowances/2026", { sick_days: 10, dept_days: 20, vac_days: 15 })).status, 200);
+  assert.equal((await call("PUT", "/officer/members/JFB14027/allowances/2026", { sick_days: 1.3 })).status, 400);
+  assert.equal((await call("PUT", "/officer/members/JFB99999/allowances/2026", { sick_days: 1 })).status, 404);
+  const before = (await call("GET", "/officer/members/JFB14027")).body.member.updated_at;
+  await new Promise((r) => setTimeout(r, 15));
+  const { id } = (await call("POST", "/officer/members/JFB14027/entries",
+    { kind: "sick", start_date: "2026-03-05", end_date: "2026-03-07", days: 3, certified: true, note: " Cert " })).body;
+  assert.equal((await call("POST", "/officer/members/JFB14027/entries", { kind: "vacation", start_date: "2026-03-07", end_date: "2026-03-05", days: 1 })).status, 400);
+  assert.equal((await call("POST", "/officer/members/JFB14027/entries", { kind: "maternity", start_date: "2026-03-05", end_date: "2026-03-05", days: 1 })).status, 400);
+  const m = (await call("GET", "/officer/members/JFB14027")).body.member;
+  assert.equal(m.full_name, "Kerry-Ann Brown");
+  assert.deepEqual(m.entitlements, [{ year: 2026, sick_days: 10, dept_days: 20, vac_days: 15 }]);
+  assert.deepEqual(m.entries, [{ id, kind: "sick", start_date: "2026-03-05", end_date: "2026-03-07", days: 3, certified: true, note: "Cert" }]);
+  assert.ok(m.updated_at > before, "updated moves");
+  await call("POST", "/officer/members/JFB14027/entries", { id, kind: "sick", start_date: "2026-03-05", end_date: "2026-03-06", days: 1.5 });
+  assert.equal((await call("GET", "/officer/members/JFB14027")).body.member.entries[0].days, 1.5);
+});
+
+await t("the public: one active member by number, nothing else", async () => {
+  const r = await call("GET", "/lookup/%20jfb%2014027", undefined, "");
+  assert.equal(r.body.member.full_name, "Kerry-Ann Brown");
+  assert.equal(r.body.member.created_at, undefined);
+  assert.equal((await call("GET", "/lookup/JFB99999", undefined, "")).body.member, null);
+  assert.equal((await call("GET", "/lookup/123", undefined, "")).body.member, null);
+  await call("POST", "/officer/members", { original: "JFB14027", emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "F/Fr.", active: false });
+  assert.equal((await call("GET", "/lookup/JFB14027", undefined, "")).body.member, null, "inactive is not found");
+  await call("POST", "/officer/members", { original: "JFB14027", emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "F/Fr.", active: true });
+});
+
+await t("renumbering moves leave and allowances; can't take someone else's number", async () => {
+  await call("POST", "/officer/members", { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Sgt." });
+  assert.equal((await call("POST", "/officer/members", { original: "JFB09115", emp_no: "JFB14027", full_name: "Andre Clarke" })).status, 409);
+  await call("POST", "/officer/members", { original: "JFB14027", emp_no: "JFB14029", full_name: "Kerry-Ann Brown", rank: "F/Fr." });
+  const m = (await call("GET", "/officer/members/JFB14029")).body.member;
+  assert.equal(m.entries.length, 1);
+  assert.equal(m.entitlements.length, 1);
+  assert.equal((await call("GET", "/officer/members/JFB14027")).body.member, null);
+  await call("POST", "/officer/members", { original: "JFB14029", emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "F/Fr." });
+});
+
+await t("rank allowances and the members who follow them", async () => {
+  assert.deepEqual((await call("GET", "/officer/rank-allowances")).body.ranks, {});
+  assert.equal((await call("PUT", "/officer/rank-allowances", { ranks: { insp: { sick_days: 1 } } })).status, 400);
+  const ranks = { ffr: { sick_days: 10, dept_days: 20, vac_days: 18 }, sgt: { sick_days: 12, dept_days: 24, vac_days: 25 } };
+  const rows = [{ emp_no: "JFB09115", year: 2026, sick_days: 12, dept_days: 24, vac_days: 25 }];
+  assert.equal((await call("PUT", "/officer/rank-allowances", { ranks, rows })).status, 200);
+  assert.deepEqual((await call("GET", "/officer/rank-allowances")).body.ranks, ranks);
+  assert.equal((await call("GET", "/officer/members/JFB09115")).body.member.entitlements[0].vac_days, 25);
+  // A bad row undoes the table change too.
+  assert.equal((await call("PUT", "/officer/rank-allowances", { ranks: {}, rows: [{ emp_no: "JFB0911", year: 2026 }] })).status, 400);
+  assert.deepEqual((await call("GET", "/officer/rank-allowances")).body.ranks, ranks);
+  assert.equal((await call("POST", "/officer/allowances", { rows: [{ emp_no: "JFB14027", year: 2027, vac_days: 18 }] })).status, 200);
+});
+
+await t("import is all or nothing", async () => {
+  const two = [
+    { emp_no: "JFB18007", full_name: "Damion Campbell", rank: "F/Fr.", station: "Buff Bay",
+      entitlements: [{ year: 2026, sick_days: 10, dept_days: null, vac_days: 15 }],
+      entries: [{ id: "v1", kind: "vacation", start_date: "2026-08-03", end_date: "2026-08-07", days: 5 }] },
+    { emp_no: "JFB14027", full_name: "Already Here" },
+  ];
+  assert.equal((await call("POST", "/officer/import", { members: two })).status, 409);
+  assert.equal((await call("GET", "/officer/members/JFB18007")).body.member, null);
+  assert.equal((await call("POST", "/officer/import", { members: [two[0]] })).body.added, 1);
+  const m = (await call("GET", "/officer/members/JFB18007")).body.member;
+  assert.equal(m.entries[0].id, "v1");
+  assert.equal(m.entitlements[0].dept_days, null);
+});
+
+await t("delete leave, delete a member", async () => {
+  const before = (await call("GET", "/officer/members/JFB18007")).body.member.updated_at;
+  await new Promise((r) => setTimeout(r, 15));
+  await call("DELETE", "/officer/members/JFB18007/entries/v1");
+  const m = (await call("GET", "/officer/members/JFB18007")).body.member;
+  assert.equal(m.entries.length, 0);
+  assert.ok(m.updated_at > before);
+  await call("DELETE", "/officer/members/JFB18007");
+  assert.equal((await call("GET", "/officer/members/JFB18007")).body.member, null);
+  assert.equal((await admin.query("select count(*)::int n from entitlements where emp_no = 'JFB18007'")).rows[0].n, 0);
+  const all = (await call("GET", "/officer/members")).body.members.map((x) => x.full_name);
+  assert.deepEqual(all, ["Andre Clarke", "Kerry-Ann Brown"]);
+});
+
+await t("a new password signs the officer out everywhere", async () => {
+  await admin.query("update officers set pass_hash = crypt('newpass456', gen_salt('bf', 4))");
+  assert.equal((await call("GET", "/officer/me")).status, 401);
+  token = (await call("POST", "/auth/sign-in", { email: "officer@example.com", password: "newpass456" })).body.token;
+  assert.equal((await call("GET", "/officer/me")).status, 200);
+});
+
+await t("password guessing is slowed down", async () => {
+  for (let i = 0; i < 5; i++) await call("POST", "/auth/sign-in", { email: "officer@example.com", password: "guess" + i });
+  const r = await call("POST", "/auth/sign-in", { email: "officer@example.com", password: "newpass456" });
+  assert.equal(r.status, 429);
+  await admin.query("delete from login_failures");
+});
+
+await admin.end();
+console.log(`✓ API function: ${n} groups passed`);
+process.exit(0);

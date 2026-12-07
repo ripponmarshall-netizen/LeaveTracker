@@ -1,16 +1,11 @@
 /* config.js — the only file to edit when setting the app up.
-   Leave apiKey empty to run the on-device demo.
-   The values come from Firebase console → Project settings → General →
-   Your apps → (the web app) → SDK setup and configuration → Config. They're
-   meant to be public: the security rules in firebase/firestore.rules are
-   what keep records safe. Never put a service-account key here. */
+   Leave api empty to run the on-device demo.
+   api is the Leave Tracker API's address (the Neon Function "api"), e.g.
+   "https://br-…-api.compute.c-9.us-east-2.aws.neon.tech". It's meant to be
+   public: the function itself checks the officer's sign-in. Never put a
+   database connection string here. */
 window.LT_CONFIG = {
-  firebase: {
-    apiKey: "", // "AIza…"
-    authDomain: "", // "your-project.firebaseapp.com"
-    projectId: "", // "your-project"
-    appId: "", // "1:…:web:…"
-  },
+  api: "",
 
   // Who members should speak to about their record (shown on every record).
   contact: "the Divisional leave officer",
