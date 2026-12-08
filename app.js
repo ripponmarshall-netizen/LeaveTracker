@@ -17,7 +17,7 @@ import { api, DEMO, DEMO_PASSWORD } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.0";
+const VERSION = "2.1";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 const CREST = "assets/jfb-crest.png";
 const CREST_SM = "assets/jfb-crest-96.png";
@@ -64,7 +64,7 @@ function numOrNull(s) {
 function applyTheme(pref) {
   const t = pref === "auto" ? (media("(prefers-color-scheme: light)") ? "light" : "dark") : pref;
   document.documentElement.setAttribute("data-theme", t);
-  document.getElementById("theme-color-meta")?.setAttribute("content", t === "light" ? "#f2f2f7" : "#000000");
+  document.getElementById("theme-color-meta")?.setAttribute("content", t === "light" ? "#f5f5f4" : "#09090b");
 }
 function useTheme() {
   const [pref, setPref] = useState(() => localStorage.getItem("lt:theme") || "auto");
@@ -139,7 +139,7 @@ function Footer({ pref, setPref }) {
 function DemoBanner({ admin }) {
   if (!DEMO) return null;
   return html`<div class="lt-banner" role="note">
-    <span aria-hidden="true">🧪</span>
+    <span class="lt-banner-mark" aria-hidden="true" />
     <div>
       <strong>Demo.</strong> Made-up members, saved on this device only.
       ${admin
@@ -211,7 +211,6 @@ function LookupView({ onFound }) {
     <${DemoBanner} />
     <${Card} class="lt-hero">
       <div class="lt-hero-crest">
-        <span class="lt-hero-glow" aria-hidden="true" />
         <img src=${CREST} alt="Jamaica Fire Brigade crest" width="104" height="104" />
       </div>
       <div class="lt-unit">Portland Division</div>
@@ -236,19 +235,19 @@ function LookupView({ onFound }) {
       </form>
     <//>
     <${Card} class="lt-facts">
-      <${Fact} tone="var(--sick)" icon=${CalendarIcon} title="Sick and departmental leave"
+      <${Fact} icon=${CalendarIcon} title="Sick and departmental leave"
         text="Days allowed, taken and left, for this year and the years before." />
-      <${Fact} tone="var(--ok)" icon=${ClockIcon} title="When it was last updated"
+      <${Fact} icon=${ClockIcon} title="When it was last updated"
         text="Your record shows the date and time the leave officer last changed it." />
-      <${Fact} tone="var(--dept)" icon=${ShieldIcon} title="Kept by the leave officer"
+      <${Fact} icon=${ShieldIcon} title="Kept by the leave officer"
         text=${`Only ${CONTACT} can change records. If something looks wrong, speak to them.`} />
     <//>
   </main>`;
 }
 
-function Fact({ icon: Icon, title, text, tone }) {
+function Fact({ icon: Icon, title, text }) {
   return html`<div class="lt-fact">
-    <span class="lt-fact-icon" style=${{ "--tone": tone }}><${Icon} /></span>
+    <span class="lt-fact-icon" aria-hidden="true"><${Icon} size=${17} /></span>
     <div><div class="lt-fact-title">${title}</div><div class="lt-fact-text">${text}</div></div>
   </div>`;
 }
@@ -652,7 +651,6 @@ function SignIn() {
     <${DemoBanner} admin />
     <${Card} class="lt-hero">
       <div class="lt-hero-crest is-sm">
-        <span class="lt-hero-glow" aria-hidden="true" />
         <img src=${CREST} alt="" width="72" height="72" />
       </div>
       <div class="lt-unit">Leave officer</div>

@@ -1,6 +1,11 @@
 /* Leave Tracker — Portland Division, Jamaica Fire Brigade.
-   Theme and motion are carried over from the Night Shift Calculator
-   (same tokens, same spring easings) so the two apps feel like one family.
+
+   The look: quiet and monochrome. Surfaces are neutral greys with hairline
+   edges; the main buttons are ink (black on paper, white at night). Colour
+   is kept for what it means and nothing else: red for sick leave, blue for
+   departmental, amber for over or out of date, green for up to date. The
+   crest carries the Brigade's colours. The spring motion is carried over
+   from the Night Shift Calculator.
 
    Phones first. Wider screens add, in order:
      440px  balance tiles side by side
@@ -12,40 +17,51 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  /* iOS system colours: grouped backgrounds (black page, raised cards),
-     label greys and the system tints. */
-  --bg: #000000;
-  --bg-1: #1c1c1e;
-  --bg-2: #2c2c2e;
-  --line: #38383a;
-  --line-soft: #2c2c2e;
-  --ink: #f5f5f7;
-  --ink-dim: #aeaeb2;
-  --ink-faint: #98989d;
-  --accent: #ff9f0a;
-  --accent-ink: #000000;
-  --danger: #ff453a;
-  --warn: #ffd60a;
-  --ok: #30d158;
+  /* Page, cards, and the faint fill of tiles and boxes inside a card. */
+  --bg: #09090b;
+  --bg-1: #121214;
+  --bg-2: #1b1b1f;
+  --tile: rgba(255, 255, 255, 0.028);
+  --field: rgba(255, 255, 255, 0.04);
+  --field-focus: rgba(255, 255, 255, 0.06);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-soft: rgba(255, 255, 255, 0.065);
+  --ink: #f4f4f5;
+  --ink-dim: #a1a1aa;
+  --ink-faint: #8b8b94;
+  --danger: #f85149;
+  --danger-solid: #da3633;
+  --warn: #e3b341;
+  --ok: #3fb950;
   /* Kinds of leave. */
-  --sick: #ff453a;
-  --dept: #0a84ff;
-  /* Gray fills (segmented controls, plain buttons) and the switch. */
-  --fill: rgba(118, 118, 128, 0.24);
-  --hover: rgba(255, 255, 255, 0.04);
-  --seg-pill: #636366;
-  --switch-off: rgba(120, 120, 128, 0.32);
-  --switch-on: #30d158;
-  --card-edge: rgba(255, 255, 255, 0.05);
-  --card-shadow: none;
+  --sick: #f47067;
+  --dept: #6cb6ff;
+  /* Plain buttons, fills, segmented controls and the switch. */
+  --btn: rgba(255, 255, 255, 0.055);
+  --btn-hover: rgba(255, 255, 255, 0.085);
+  --btn-edge: rgba(255, 255, 255, 0.08);
+  --btn-shadow: none;
+  --fill: rgba(255, 255, 255, 0.06);
+  --hover: rgba(255, 255, 255, 0.03);
+  --seg-pill: #2a2a2f;
+  --seg-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --switch-off: rgba(255, 255, 255, 0.14);
+  --switch-on: var(--ink);
+  --switch-knob-on: #18181b;
+  /* Cards get a lit top edge at night and a soft lift by day. */
+  --card-edge: rgba(255, 255, 255, 0.07);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 2px rgba(0, 0, 0, 0.4);
   --glass-edge: rgba(255, 255, 255, 0.1);
-  --shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.7);
-  --shadow-float: 0 16px 40px -16px rgba(0, 0, 0, 0.6);
-  --surface-translucent: rgba(30, 30, 32, 0.8);
-  --backdrop: rgba(0, 0, 0, 0.5);
+  --shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 30px 80px -20px rgba(0, 0, 0, 0.8);
+  --shadow-float: 0 18px 40px -16px rgba(0, 0, 0, 0.7);
+  --surface-translucent: rgba(28, 28, 32, 0.82);
+  --backdrop: rgba(0, 0, 0, 0.62);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --header-h: calc(55px + var(--safe-top));
+  --header-h: calc(64px + var(--safe-top));
+  --r-card: 20px;
+  --r-ctl: 12px;
   /* Motion: damped springs, sampled from the physics into CSS linear()
      easings, so things overshoot, swing back and settle the way real
      objects do. Browsers without linear() get a cubic-bezier instead.
@@ -69,35 +85,43 @@
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #f2f2f7;
+  /* Warm paper, white cards. Every text colour reads at 4.5:1 or better on
+     both the page and a card. */
+  --bg: #f5f5f4;
   --bg-1: #ffffff;
-  --bg-2: #f2f2f7;
-  --line: #d1d1d6;
-  --line-soft: #e5e5ea;
-  --ink: #1d1d1f;
-  --ink-dim: #6e6e73;
-  --ink-faint: #76767b;
-  /* The system tints, darkened where needed so text in them stays
-     readable on white (4.5:1). */
-  --accent: #b84f00;
-  --accent-ink: #ffffff;
-  --danger: #d70015;
-  --warn: #a35f00;
-  --ok: #248a3d;
-  --sick: #d70015;
-  --dept: #0071e3;
-  --fill: rgba(118, 118, 128, 0.12);
-  --hover: rgba(0, 0, 0, 0.025);
+  --bg-2: #f4f4f3;
+  --tile: #fafaf9;
+  --field: #ffffff;
+  --field-focus: #ffffff;
+  --line: rgba(20, 20, 24, 0.11);
+  --line-soft: rgba(20, 20, 24, 0.07);
+  --ink: #18181b;
+  --ink-dim: #52525b;
+  --ink-faint: #6b6b73;
+  --danger: #cf222e;
+  --danger-solid: #cf222e;
+  --warn: #9a6700;
+  --ok: #1a7f37;
+  --sick: #cf222e;
+  --dept: #0969da;
+  --btn: #ffffff;
+  --btn-hover: #fafaf9;
+  --btn-edge: rgba(20, 20, 24, 0.12);
+  --btn-shadow: 0 1px 2px rgba(20, 20, 24, 0.05);
+  --fill: rgba(20, 20, 24, 0.055);
+  --hover: rgba(20, 20, 24, 0.025);
   --seg-pill: #ffffff;
-  --switch-off: rgba(118, 118, 128, 0.16);
-  --switch-on: #34c759;
-  --card-edge: rgba(0, 0, 0, 0.04);
-  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px -18px rgba(0, 0, 0, 0.14);
-  --glass-edge: rgba(0, 0, 0, 0.06);
-  --shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.22);
-  --shadow-float: 0 12px 32px -14px rgba(0, 0, 0, 0.2), 0 1px 3px rgba(0, 0, 0, 0.05);
-  --surface-translucent: rgba(255, 255, 255, 0.8);
-  --backdrop: rgba(0, 0, 0, 0.32);
+  --seg-shadow: 0 1px 2px rgba(20, 20, 24, 0.08), 0 0 0 0.5px rgba(20, 20, 24, 0.06);
+  --switch-off: rgba(20, 20, 24, 0.12);
+  --switch-knob-on: #ffffff;
+  --card-edge: rgba(20, 20, 24, 0.07);
+  --card-shadow: 0 1px 2px rgba(20, 20, 24, 0.04), 0 12px 32px -20px rgba(20, 20, 24, 0.12);
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(20, 20, 24, 0.24);
+  --glass-edge: rgba(20, 20, 24, 0.08);
+  --shadow: 0 0 0 1px rgba(20, 20, 24, 0.05), 0 30px 70px -24px rgba(20, 20, 24, 0.28);
+  --shadow-float: 0 14px 34px -14px rgba(20, 20, 24, 0.24), 0 1px 3px rgba(20, 20, 24, 0.06);
+  --surface-translucent: rgba(255, 255, 255, 0.84);
+  --backdrop: rgba(18, 18, 22, 0.3);
 }
 
 * {
@@ -117,9 +141,14 @@ body {
   background: var(--bg);
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   -webkit-text-size-adjust: 100%;
   overscroll-behavior-y: none;
   transition: background 0.18s ease, color 0.18s ease;
+}
+::selection {
+  background: color-mix(in oklab, var(--ink) 18%, transparent);
 }
 input,
 select,
@@ -136,17 +165,6 @@ h1 {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-}
-/* A soft warm glow at the top of the page: the JFB orange fading into the
-   background, so the page has depth without a picture behind it. */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0 0 auto;
-  height: 420px;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(ellipse 80% 70% at 50% -10%, color-mix(in oklab, var(--accent) 14%, transparent), transparent 70%);
 }
 
 .mono {
@@ -171,7 +189,7 @@ textarea:focus-visible,
 select:focus-visible,
 button:focus-visible,
 a:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--accent) 70%, transparent);
+  outline: 2px solid color-mix(in oklab, var(--ink) 55%, transparent);
   outline-offset: 2px;
 }
 
@@ -211,12 +229,11 @@ a:focus-visible {
   z-index: 30;
   background: var(--bg);
   border-bottom: 1px solid transparent;
-  transition: background-color 0.18s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: background-color 0.18s ease, border-color 0.2s ease;
   animation: ltFadeIn 0.45s ease-out backwards;
 }
 .lt-header.is-scrolled {
   border-bottom-color: var(--line-soft);
-  box-shadow: 0 10px 24px -22px rgba(0, 0, 0, 0.9);
 }
 .lt-header-inner {
   max-width: 560px;
@@ -234,22 +251,21 @@ a:focus-visible {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   color: inherit;
   text-decoration: none;
-  border-radius: 12px;
+  border-radius: 10px;
 }
 .lt-header-crest {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   flex-shrink: 0;
   object-fit: contain;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
 }
 .lt-header-title {
   min-width: 0;
   display: grid;
-  line-height: 1.15;
+  line-height: 1.2;
 }
 .lt-header-name,
 .lt-header-sub {
@@ -258,9 +274,9 @@ a:focus-visible {
   text-overflow: ellipsis;
 }
 .lt-header-name {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.012em;
 }
 .lt-header-sub {
   font-size: 12px;
@@ -276,9 +292,11 @@ a:focus-visible {
   width: 44px;
   height: 44px;
   border-radius: 999px;
-  background: var(--fill);
+  background: var(--btn);
+  border: 1px solid var(--btn-edge);
+  box-shadow: var(--btn-shadow);
   color: var(--ink);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   text-decoration: none;
   -webkit-tap-highlight-color: transparent;
@@ -296,9 +314,9 @@ a:focus-visible {
 .lt-card {
   background: var(--bg-1);
   border: 1px solid var(--card-edge);
-  border-radius: 20px;
-  padding: 18px;
-  margin-bottom: 14px;
+  border-radius: var(--r-card);
+  padding: 20px;
+  margin-bottom: 12px;
   box-shadow: var(--card-shadow);
 }
 .lt-card.is-flush {
@@ -307,15 +325,15 @@ a:focus-visible {
 }
 .lt-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 .lt-head-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.012em;
 }
 .lt-head-sub {
   font-size: 12.5px;
@@ -330,8 +348,8 @@ a:focus-visible {
 }
 .lt-divider {
   border: 0;
-  border-top: 1px solid var(--line);
-  margin: 18px 0 14px;
+  border-top: 1px solid var(--line-soft);
+  margin: 20px 0 16px;
 }
 
 /* ----- buttons ----- */
@@ -342,12 +360,14 @@ a:focus-visible {
   gap: 8px;
   min-height: 44px;
   padding: 10px 16px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  background: var(--fill);
+  border-radius: var(--r-ctl);
+  border: 1px solid var(--btn-edge);
+  background: var(--btn);
+  box-shadow: var(--btn-shadow);
   color: var(--ink);
   font-size: 14px;
   font-weight: 500;
+  letter-spacing: -0.006em;
   cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
@@ -356,26 +376,35 @@ a:focus-visible {
   flex-shrink: 0;
 }
 .lt-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
-.lt-btn.is-accent {
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-weight: 600;
-}
+/* The one thing to do on a screen: ink, with a lit top edge. */
+.lt-btn.is-accent,
 .lt-btn.is-primary {
   background: var(--ink);
+  border-color: transparent;
   color: var(--bg-1);
   font-weight: 600;
+  box-shadow: var(--primary-shadow);
+}
+.lt-btn.is-accent:disabled,
+.lt-btn.is-primary:disabled {
+  opacity: 1;
+  background: var(--fill);
+  color: var(--ink-faint);
+  box-shadow: none;
 }
 .lt-btn.is-danger {
-  background: color-mix(in oklab, var(--danger) 14%, transparent);
+  background: color-mix(in oklab, var(--danger) 10%, transparent);
+  border-color: color-mix(in oklab, var(--danger) 22%, transparent);
+  box-shadow: none;
   color: var(--danger);
   font-weight: 600;
 }
 .lt-btn.is-danger-solid {
-  background: var(--danger);
+  background: var(--danger-solid);
+  border-color: transparent;
   color: #fff;
   font-weight: 600;
 }
@@ -385,7 +414,7 @@ a:focus-visible {
 .lt-btn.is-lg {
   min-height: 52px;
   border-radius: 14px;
-  font-size: 16px;
+  font-size: 15.5px;
 }
 .lt-btn.is-sm {
   min-height: 34px;
@@ -398,8 +427,9 @@ a:focus-visible {
   height: 44px;
   flex-shrink: 0;
   border-radius: 999px;
-  background: var(--fill);
-  border: 1px solid transparent;
+  background: var(--btn);
+  border: 1px solid var(--btn-edge);
+  box-shadow: var(--btn-shadow);
   color: var(--ink);
   cursor: pointer;
   display: inline-flex;
@@ -421,6 +451,7 @@ a:focus-visible {
   font-size: inherit;
   cursor: pointer;
   text-decoration: underline;
+  text-decoration-color: var(--line);
   text-underline-offset: 3px;
 }
 /* A suggestion to fill a form in one tap ("Use the … allowance"). */
@@ -428,10 +459,10 @@ a:focus-visible {
   display: block;
   width: 100%;
   margin: 0 0 12px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  border: 1px dashed color-mix(in oklab, var(--accent) 45%, transparent);
-  background: color-mix(in oklab, var(--accent) 8%, transparent);
+  padding: 10px 12px;
+  border-radius: var(--r-ctl);
+  border: 1px dashed var(--line);
+  background: transparent;
   color: var(--ink-dim);
   font-size: 13px;
   line-height: 1.4;
@@ -446,10 +477,11 @@ a:focus-visible {
 /* After a promotion: what they have now, above the allowance boxes. */
 .lt-promo {
   margin: 0 0 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border-left: 3px solid var(--accent);
-  background: color-mix(in oklab, var(--accent) 7%, var(--bg-1));
+  padding: 11px 13px;
+  border-radius: var(--r-ctl);
+  border: 1px solid var(--line-soft);
+  border-left: 2px solid var(--ink);
+  background: var(--tile);
   color: var(--ink-dim);
   font-size: 13px;
   line-height: 1.45;
@@ -467,13 +499,14 @@ a:focus-visible {
   border-radius: 50%;
   border: 2px solid currentColor;
   border-right-color: transparent;
+  opacity: 0.8;
   animation: ltSpin 0.7s linear infinite;
 }
 
 /* ----- form fields ----- */
 .lt-field {
   display: block;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 .lt-field > .label {
   display: block;
@@ -484,23 +517,24 @@ a:focus-visible {
   min-width: 0;
   min-height: 46px;
   padding: 11px 14px;
-  border-radius: 12px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--line);
-  background: var(--bg-2);
+  background: var(--field);
   color: var(--ink);
   font-size: 16px; /* 16px stops iOS zooming into the field */
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
   -webkit-appearance: none;
   appearance: none;
 }
 .lt-input:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent);
+  background: var(--field-focus);
+  border-color: color-mix(in oklab, var(--ink) 32%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ink) 6%, transparent);
 }
 .lt-input::placeholder {
   color: var(--ink-faint);
-  opacity: 0.8;
+  opacity: 0.7;
 }
 textarea.lt-input {
   min-height: 72px;
@@ -509,7 +543,7 @@ textarea.lt-input {
 }
 select.lt-input {
   padding-right: 38px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238e8e93' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238b8b94' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 14px center;
   cursor: pointer;
@@ -531,7 +565,7 @@ input[type="date"].lt-input::-webkit-date-and-time-value {
 .lt-hint {
   font-size: 12.5px;
   color: var(--ink-faint);
-  line-height: 1.45;
+  line-height: 1.5;
   margin-top: 6px;
 }
 .lt-error {
@@ -562,21 +596,22 @@ input.lt-switch::before {
   height: 27px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 3px 1px rgba(0, 0, 0, 0.06);
-  transition: transform 0.45s var(--ease-snappy);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16), 0 1px 1px rgba(0, 0, 0, 0.06);
+  transition: transform 0.45s var(--ease-snappy), background-color 0.25s ease;
 }
 input.lt-switch:checked {
   background: var(--switch-on);
 }
 input.lt-switch:checked::before {
   transform: translateX(20px);
+  background: var(--switch-knob-on);
 }
 .lt-switch-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 6px 0 12px;
+  padding: 6px 0 14px;
   font-size: 14px;
 }
 
@@ -586,22 +621,23 @@ input.lt-switch:checked::before {
   display: flex;
   align-items: stretch;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg-2);
+  border-radius: var(--r-ctl);
+  background: var(--field);
   cursor: text;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
 }
 .lt-empwrap:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent);
+  background: var(--field-focus);
+  border-color: color-mix(in oklab, var(--ink) 32%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ink) 6%, transparent);
 }
 .lt-empprefix {
   display: flex;
   align-items: center;
   padding-left: 14px;
   font-size: 16px;
-  font-weight: 600;
-  color: var(--ink-dim);
+  font-weight: 500;
+  color: var(--ink-faint);
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
@@ -614,32 +650,33 @@ input.lt-switch:checked::before {
 .lt-empwrap .lt-input {
   padding-left: 1px;
 }
-/* The big one on the lookup card: "JFB 14027" centred as one number, the
+/* The big one on the lookup: "JFB 14027" centred as one number, the
    placeholder the same size as the digits it stands for. */
 .lt-empwrap.is-big {
   justify-content: center;
   border-radius: 16px;
-  min-height: 60px;
+  min-height: 64px;
 }
 .lt-empwrap.is-big .lt-empprefix {
   padding-left: 0;
   font-size: 26px;
-  letter-spacing: 0.06em;
+  font-weight: 500;
+  letter-spacing: 0.08em;
 }
 .lt-empno {
   flex: 0 0 auto;
-  width: calc(6.6ch + 0.5em);
-  min-height: 60px;
+  width: calc(6.6ch + 0.6em);
+  min-height: 64px;
   font-size: 26px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
   text-align: left;
   border-radius: 0;
 }
 .lt-empno::placeholder {
   color: var(--ink-faint);
-  opacity: 0.4;
+  opacity: 0.35;
 }
 /* A wrong number: the box shakes its head. */
 .lt-shake {
@@ -647,97 +684,109 @@ input.lt-switch:checked::before {
 }
 
 /* ----- lookup and sign-in ----- */
-.lt-hero {
+/* No card here: the crest, a title and one box, standing on the page. */
+.lt-card.lt-hero {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
   text-align: center;
-  padding: 26px 20px 20px;
-  position: relative;
-  overflow: hidden;
+  padding: 30px 4px 18px;
+  margin-bottom: 0;
 }
 .lt-hero-crest {
   position: relative;
-  width: 104px;
-  height: 104px;
-  margin: 0 auto 14px;
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 20px;
 }
 .lt-hero-crest.is-sm {
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
 }
 .lt-hero-crest img {
   position: relative;
   width: 100%;
   height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 14px 22px rgba(0, 0, 0, 0.35));
-  animation: ltPopIn 0.7s var(--ease-bouncy) 0.1s backwards;
+  animation: ltPopIn 0.8s var(--ease-snappy) 0.08s backwards;
 }
-.lt-hero-glow {
-  position: absolute;
-  inset: -30px;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in oklab, var(--sick) 30%, transparent), transparent 66%);
-  animation: ltGlow 1.1s ease-out 0.2s backwards;
+[data-theme="light"] .lt-hero-crest img {
+  filter: drop-shadow(0 10px 16px rgba(20, 20, 24, 0.16));
 }
 .lt-hero-title {
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -0.028em;
+  line-height: 1.12;
 }
 .lt-hero p {
-  margin: 6px auto 18px;
-  max-width: 340px;
-  font-size: 14px;
-  line-height: 1.5;
+  margin: 10px auto 26px;
+  max-width: 330px;
+  font-size: 14.5px;
+  line-height: 1.55;
   color: var(--ink-dim);
 }
 .lt-unit {
-  font-size: 11.5px;
+  margin-bottom: 8px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--ink-faint);
 }
 .lt-remember {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 14px;
-  padding-top: 12px;
+  margin-top: 18px;
+  padding-top: 16px;
   border-top: 1px solid var(--line-soft);
   font-size: 13.5px;
   color: var(--ink-dim);
   text-align: left;
   cursor: pointer;
 }
-.lt-facts {
+/* What the record shows: three short notes under a hairline, no box. */
+.lt-card.lt-facts {
   display: grid;
-  gap: 14px;
+  gap: 18px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--line-soft);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 24px 4px 26px;
+  margin-top: 8px;
 }
 .lt-fact {
   display: flex;
-  gap: 12px;
+  gap: 14px;
   align-items: flex-start;
 }
 .lt-fact-icon {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   flex-shrink: 0;
-  border-radius: 11px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
-  color: var(--tone, var(--accent));
-  background: color-mix(in oklab, var(--tone, var(--accent)) 14%, transparent);
+  color: var(--ink-dim);
+  background: var(--bg-1);
+  border: 1px solid var(--card-edge);
+  box-shadow: var(--card-shadow);
 }
 .lt-fact-title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
+  letter-spacing: -0.006em;
 }
 .lt-fact-text {
   font-size: 13px;
   color: var(--ink-dim);
-  line-height: 1.45;
-  margin-top: 2px;
+  line-height: 1.5;
+  margin-top: 3px;
 }
 
 /* ----- a member's record ----- */
@@ -747,6 +796,7 @@ input.lt-switch:checked::before {
   gap: 14px;
   min-width: 0;
 }
+/* Initials in a quiet disc: the same grey for everyone. */
 .lt-avatar {
   width: 52px;
   height: 52px;
@@ -754,13 +804,13 @@ input.lt-switch:checked::before {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 17px;
+  font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 16%, var(--bg-2));
-  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
-  animation: ltPopIn 0.6s var(--ease-bouncy) 0.1s backwards;
+  color: var(--ink-dim);
+  background: linear-gradient(180deg, var(--bg-2), color-mix(in oklab, var(--bg-2) 70%, var(--bg-1)));
+  border: 1px solid var(--line-soft);
+  animation: ltPopIn 0.7s var(--ease-snappy) 0.08s backwards;
 }
 .lt-avatar.is-md {
   width: 44px;
@@ -768,53 +818,69 @@ input.lt-switch:checked::before {
   font-size: 15px;
 }
 .lt-name {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 650;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.022em;
   line-height: 1.2;
 }
 .lt-meta {
   font-size: 13px;
   color: var(--ink-dim);
-  margin-top: 3px;
+  margin-top: 4px;
+  line-height: 1.4;
 }
-/* "Updated …": the one date people check, so it gets its own pill. */
+/* Who: no card, the name stands on the page above the figures. */
+.lt-card.lt-area-person {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 10px 2px 8px;
+}
+/* "Updated …": the one date people check, so it gets its own strip. */
 .lt-updated {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 14px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--bg-2);
+  gap: 12px;
+  margin-top: 16px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 14px;
+  background: var(--bg-1);
+  border: 1px solid var(--card-edge);
+  box-shadow: var(--card-shadow);
   font-size: 13px;
+}
+.lt-modal .lt-updated {
+  background: var(--tile);
+  box-shadow: none;
 }
 .lt-updated strong {
   font-weight: 600;
 }
 .lt-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
   background: var(--ok);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ok) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 20%, transparent);
 }
 .lt-dot.is-stale {
   background: var(--warn);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--warn) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--warn) 20%, transparent);
 }
 .lt-area-back {
-  padding: 0 2px 18px;
+  padding: 4px 0 20px;
 }
 .lt-area-back .lt-hint {
   text-align: center;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
-/* Balance tiles: what's left, big, with a ring for how much is used. On
-   narrow phones each kind is a row (ring · name and use · days left); from
-   440px they sit side by side as tiles. */
+/* Balance tiles: what's left, big, with a ring for how much is used. The
+   tile itself stays grey; the kind's colour is only in its dot and ring.
+   On narrow phones each kind is a row (ring · name and use · days left);
+   from 440px they sit side by side as tiles. */
 .lt-balances {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -832,10 +898,10 @@ input.lt-switch:checked::before {
 .lt-balance {
   position: relative;
   overflow: hidden;
-  padding: 14px;
+  padding: 16px;
   border-radius: 16px;
-  background: linear-gradient(180deg, color-mix(in oklab, var(--tone) 15%, transparent), color-mix(in oklab, var(--tone) 5%, transparent));
-  border: 1px solid color-mix(in oklab, var(--tone) 28%, transparent);
+  background: var(--tile);
+  border: 1px solid var(--line-soft);
 }
 .lt-balance-top {
   display: flex;
@@ -844,15 +910,26 @@ input.lt-switch:checked::before {
   gap: 6px;
 }
 .lt-balance-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
 }
+.lt-balance-name::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--tone);
+}
 .lt-balance-big {
-  margin-top: 10px;
-  font-size: 40px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  margin-top: 14px;
+  font-size: 44px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
   line-height: 1;
 }
 .lt-balance-big.is-over {
@@ -860,11 +937,13 @@ input.lt-switch:checked::before {
 }
 .lt-balance-unit {
   font-size: 12.5px;
-  color: var(--ink-dim);
-  margin-top: 4px;
+  color: var(--ink-faint);
+  margin-top: 6px;
 }
 .lt-balance-foot {
-  margin-top: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
   font-size: 12.5px;
   color: var(--ink-dim);
 }
@@ -873,14 +952,15 @@ input.lt-switch:checked::before {
   font-weight: 600;
 }
 .lt-balance.is-compact {
-  padding: 12px;
+  padding: 13px 14px;
 }
 .lt-balance.is-compact .lt-balance-big {
-  font-size: 30px;
-  margin-top: 6px;
+  font-size: 32px;
+  margin-top: 8px;
 }
 .lt-balance.is-compact .lt-balance-foot {
-  margin-top: 8px;
+  margin-top: 10px;
+  padding-top: 9px;
 }
 @media (max-width: 439.98px) {
   .lt-balance,
@@ -891,9 +971,9 @@ input.lt-switch:checked::before {
       "ring name big"
       "ring foot unit";
     align-items: center;
-    column-gap: 12px;
-    row-gap: 1px;
-    padding: 12px 14px;
+    column-gap: 14px;
+    row-gap: 2px;
+    padding: 14px 16px;
   }
   .lt-balance-top {
     display: contents;
@@ -906,11 +986,16 @@ input.lt-switch:checked::before {
     align-self: end;
     font-size: 14px;
   }
+  .lt-balance-name::before {
+    display: none;
+  }
   .lt-balance-foot,
   .lt-balance.is-compact .lt-balance-foot {
     grid-area: foot;
     align-self: start;
     margin-top: 0;
+    padding-top: 0;
+    border-top: none;
   }
   .lt-balance-big,
   .lt-balance.is-compact .lt-balance-big {
@@ -918,10 +1003,10 @@ input.lt-switch:checked::before {
     align-self: end;
     justify-self: end;
     margin-top: 0;
-    font-size: 30px;
+    font-size: 32px;
   }
   .lt-balance.is-compact .lt-balance-big {
-    font-size: 26px;
+    font-size: 27px;
   }
   .lt-balance-unit {
     grid-area: unit;
@@ -942,17 +1027,17 @@ input.lt-switch:checked::before {
 }
 .lt-ring circle {
   fill: none;
-  stroke-width: 4;
+  stroke-width: 3.5;
 }
 .lt-ring .is-track {
-  stroke: color-mix(in oklab, var(--tone) 20%, var(--fill));
+  stroke: var(--line);
 }
 .lt-ring .is-value {
   stroke: var(--tone);
   stroke-linecap: round;
   transition: stroke-dashoffset 0.9s var(--ease-snappy);
 }
-/* Hero numbers: a soft light sweeps across when they change. */
+/* Hero numbers: a faint light sweeps across when they change. */
 .lt-sheen {
   position: absolute;
   top: 0;
@@ -960,26 +1045,27 @@ input.lt-switch:checked::before {
   left: 0;
   width: 40%;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--tone, var(--accent)) 22%, transparent), transparent);
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--tone, var(--ink)) 9%, transparent), transparent);
   transform: translateX(-120%) skewX(-18deg);
-  animation: ltSheen 1.1s cubic-bezier(0.4, 0, 0.2, 1) 0.3s;
+  animation: ltSheen 1.2s cubic-bezier(0.4, 0, 0.2, 1) 0.3s;
 }
 
-/* Leave rows. */
+/* Leave rows: a dot in the kind's colour, the dates, the days. */
 .lt-entry {
   display: flex;
   gap: 12px;
   align-items: flex-start;
-  padding: 12px 0;
+  padding: 13px 0;
   border-bottom: 1px solid var(--line-soft);
 }
 .lt-list > :last-child .lt-entry {
   border-bottom: none;
 }
 .lt-entry-mark {
-  width: 4px;
-  align-self: stretch;
-  border-radius: 4px;
+  width: 7px;
+  height: 7px;
+  margin-top: 7px;
+  border-radius: 50%;
   background: var(--tone);
   flex-shrink: 0;
 }
@@ -995,6 +1081,7 @@ input.lt-switch:checked::before {
 .lt-entry-title {
   font-size: 14.5px;
   font-weight: 600;
+  letter-spacing: -0.006em;
 }
 .lt-entry-sub {
   font-size: 12.5px;
@@ -1004,13 +1091,13 @@ input.lt-switch:checked::before {
 .lt-entry-note {
   font-size: 12.5px;
   color: var(--ink-faint);
-  margin-top: 4px;
-  line-height: 1.4;
+  margin-top: 5px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .lt-entry-days {
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   white-space: nowrap;
   text-align: right;
 }
@@ -1038,13 +1125,17 @@ button.lt-entry {
   margin-left: 6px;
   border-radius: 99px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   vertical-align: 1px;
+  color: var(--ink-dim);
+  border: 1px solid var(--line-soft);
+  background: var(--tile);
+}
+.lt-tag svg {
   color: var(--ok);
-  background: color-mix(in oklab, var(--ok) 14%, transparent);
 }
 .lt-empty {
-  padding: 18px 8px 8px;
+  padding: 20px 8px 10px;
   text-align: center;
   font-size: 13.5px;
   color: var(--ink-faint);
@@ -1071,24 +1162,33 @@ button.lt-entry {
   gap: 8px;
 }
 .lt-stat {
-  padding: 12px 10px;
+  padding: 12px;
   border-radius: 14px;
-  background: var(--bg-2);
+  background: var(--tile);
+  border: 1px solid var(--line-soft);
 }
 .lt-stat-num {
   font-size: 24px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-.lt-stat.is-sick .lt-stat-num,
-.lt-stat.is-dept .lt-stat-num {
-  color: var(--tone);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
 }
 .lt-stat-label {
   font-size: 11.5px;
-  color: var(--ink-dim);
-  margin-top: 2px;
+  color: var(--ink-faint);
+  margin-top: 4px;
   line-height: 1.3;
+}
+.lt-stat.is-sick .lt-stat-label::before,
+.lt-stat.is-dept .lt-stat-label::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--tone);
 }
 /* Add member and Rank allowances, then Import and Download. */
 .lt-actions {
@@ -1098,7 +1198,7 @@ button.lt-entry {
     "add rank"
     "imp dl";
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 .lt-actions .is-add {
   grid-area: add;
@@ -1119,6 +1219,7 @@ button.lt-entry {
   min-height: 0;
   padding: 8px 6px;
   gap: 6px;
+  color: var(--ink-dim);
 }
 @media (max-width: 359px) {
   .lt-actions {
@@ -1139,14 +1240,14 @@ button.lt-entry {
 }
 .lt-search > svg {
   position: absolute;
-  left: 13px;
+  left: 14px;
   top: 50%;
   transform: translateY(-50%);
   color: var(--ink-faint);
   pointer-events: none;
 }
 .lt-search .lt-input {
-  padding-left: 38px;
+  padding-left: 40px;
 }
 .lt-search input::-webkit-search-cancel-button {
   cursor: pointer;
@@ -1160,11 +1261,11 @@ button.lt-entry {
   min-width: 22px;
   padding: 1px 6px;
   border: 1px solid var(--line);
-  border-bottom-width: 2px;
   border-radius: 6px;
-  font: 600 12px/1.4 ui-monospace, "SF Mono", monospace;
+  font: 500 12px/1.4 ui-monospace, "SF Mono", monospace;
   text-align: center;
   color: var(--ink-faint);
+  background: var(--tile);
   pointer-events: none;
 }
 @media (hover: hover) and (pointer: fine) and (min-width: 760px) {
@@ -1173,7 +1274,7 @@ button.lt-entry {
   }
 }
 
-/* One member per row: on phones the name with a line under it and a pill
+/* One member per row: on phones the name with a line under it and a figure
    per kind of leave; from 760px a table with a column each (below). */
 .lt-member {
   display: flex;
@@ -1192,12 +1293,12 @@ button.lt-entry {
   border-bottom: none;
 }
 .lt-member.is-inactive {
-  opacity: 0.55;
+  opacity: 0.5;
 }
 .lt-member .lt-avatar {
-  width: 38px;
-  height: 38px;
-  font-size: 13px;
+  width: 36px;
+  height: 36px;
+  font-size: 12.5px;
   animation: none;
 }
 .lt-member-main {
@@ -1212,54 +1313,68 @@ button.lt-entry {
   text-overflow: ellipsis;
 }
 .lt-member-name {
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
+  letter-spacing: -0.006em;
 }
 .lt-member-sub {
   font-size: 12.5px;
   color: var(--ink-dim);
-  margin-top: 1px;
+  margin-top: 2px;
 }
 .lt-member-sub.is-desk,
 .lt-cell,
 .lt-thead {
   display: none;
 }
+/* Days left: the figure in ink, its kind in a small coloured dot. */
 .lt-pills {
   display: flex;
   gap: 4px;
   flex-shrink: 0;
 }
 .lt-pill {
-  min-width: 40px;
-  padding: 4px 7px;
-  border-radius: 8px;
+  min-width: 42px;
+  padding: 4px 7px 5px;
+  border-radius: 9px;
   text-align: center;
-  font-size: 12.5px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--tone);
-  background: color-mix(in oklab, var(--tone) 13%, transparent);
+  color: var(--ink);
+  background: var(--tile);
+  border: 1px solid var(--line-soft);
 }
 .lt-pill.is-over {
   --tone: var(--warn);
+  color: var(--warn);
 }
 .lt-pill.is-none {
+  --tone: var(--ink-faint);
   color: var(--ink-faint);
-  background: var(--fill);
 }
 .lt-pill small {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   font-size: 9.5px;
   font-weight: 600;
-  opacity: 0.8;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
+  color: var(--ink-faint);
+}
+.lt-pill small::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--tone);
 }
 .lt-list-foot {
   padding: 12px 18px 14px;
   border-top: 1px solid var(--line-soft);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.55;
   color: var(--ink-faint);
 }
 /* Loading rows: soft bars with a light sweeping across them. */
@@ -1272,33 +1387,45 @@ button.lt-entry {
 }
 .lt-skel i {
   display: block;
-  height: 10px;
+  height: 9px;
   border-radius: 6px;
-  background: linear-gradient(90deg, var(--fill) 0%, color-mix(in oklab, var(--ink) 12%, var(--fill)) 40%, var(--fill) 80%);
+  background: linear-gradient(90deg, var(--fill) 0%, color-mix(in oklab, var(--ink) 9%, var(--fill)) 40%, var(--fill) 80%);
   background-size: 300% 100%;
-  animation: ltShimmer 1.3s ease-in-out infinite;
+  animation: ltShimmer 1.4s ease-in-out infinite;
 }
 .lt-skel i.is-round {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   flex-shrink: 0;
 }
+/* Notices (the demo): a quiet strip, an amber dot for attention. */
 .lt-banner {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: flex-start;
   padding: 12px 14px;
   margin-bottom: 14px;
   border-radius: 14px;
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink-dim);
-  background: color-mix(in oklab, var(--warn) 10%, var(--bg-1));
-  border: 1px solid color-mix(in oklab, var(--warn) 28%, transparent);
+  background: var(--bg-1);
+  border: 1px solid var(--card-edge);
+  box-shadow: var(--card-shadow);
+}
+.lt-banner-mark {
+  width: 7px;
+  height: 7px;
+  margin: 6px 2px 0 1px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--warn) 20%, transparent);
 }
 .lt-banner strong {
   color: var(--ink);
+  font-weight: 600;
 }
 .lt-banner code {
   font-family: ui-monospace, "SF Mono", monospace;
@@ -1317,8 +1444,10 @@ button.lt-entry {
   align-items: center;
 }
 .lt-ranktable-head {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--ink-faint);
   text-align: center;
 }
@@ -1327,7 +1456,7 @@ button.lt-entry {
   font-size: 14px;
   font-weight: 600;
   color: var(--ink);
-  line-height: 1.2;
+  line-height: 1.25;
 }
 .lt-ranktable-rank small {
   font-size: 11.5px;
@@ -1342,9 +1471,10 @@ button.lt-entry {
 /* Import: what will happen, before it does. */
 .lt-import-sum {
   margin: -2px 0 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--bg-2);
+  padding: 11px 13px;
+  border-radius: var(--r-ctl);
+  background: var(--tile);
+  border: 1px solid var(--line-soft);
   font-size: 13px;
   color: var(--ink-dim);
 }
@@ -1362,7 +1492,7 @@ button.lt-entry {
 .lt-footer {
   max-width: 560px;
   margin: 0 auto;
-  padding: 8px 20px calc(28px + var(--safe-bottom));
+  padding: 20px 20px calc(30px + var(--safe-bottom));
   text-align: center;
   font-size: 12px;
   color: var(--ink-faint);
@@ -1371,10 +1501,10 @@ button.lt-entry {
 }
 .lt-footer-logo {
   display: block;
-  height: 44px;
+  height: 34px;
   width: auto;
-  margin: 6px auto 10px;
-  opacity: 0.9;
+  margin: 0 auto 12px;
+  opacity: 0.85;
 }
 
 /* ----- dialogs, sheets and toasts ----- */
@@ -1399,20 +1529,22 @@ button.lt-entry {
   animation: ltFadeOut 0.18s ease-in forwards;
 }
 .lt-modal {
-  --modal-pad: 18px;
+  --modal-pad: 20px;
   width: 100%;
   background: var(--bg-1);
   border: 1px solid var(--card-edge);
-  border-radius: 22px;
+  border-radius: 24px;
   padding: var(--modal-pad);
   outline: none;
   box-shadow: var(--shadow);
   max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
 }
 .lt-modal.is-center {
-  animation: ltCenterIn 0.5s var(--ease-bouncy);
+  animation: ltCenterIn 0.5s var(--ease-snappy);
 }
 .lt-modal.is-center.is-closing {
   animation: ltCenterOut 0.16s ease-in forwards;
@@ -1434,24 +1566,29 @@ button.lt-entry {
   width: 36px;
   height: 5px;
   border-radius: 3px;
-  margin: -8px auto 10px;
+  margin: -10px auto 12px;
   background: var(--ink-faint);
-  opacity: 0.45;
+  opacity: 0.35;
 }
 .lt-modal-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 .lt-modal-head .lt-icon-btn {
+  width: 36px;
+  height: 36px;
   color: var(--ink-dim);
+  background: var(--fill);
+  border-color: transparent;
+  box-shadow: none;
 }
 .lt-modal-title {
   font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 650;
+  letter-spacing: -0.018em;
 }
 /* A dialog's buttons, pinned to its foot while the rows above scroll under
    them; the rows fade out as they pass beneath. */
@@ -1462,7 +1599,7 @@ button.lt-entry {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 14px calc(-1 * var(--modal-pad, 16px)) calc(-1 * var(--modal-pad, 16px));
+  margin: 16px calc(-1 * var(--modal-pad, 16px)) calc(-1 * var(--modal-pad, 16px));
   padding: 10px var(--modal-pad, 16px) var(--modal-pad, 16px);
   background: var(--bg-1);
 }
@@ -1492,19 +1629,20 @@ button.lt-entry {
   align-items: center;
   gap: 12px;
   max-width: 420px;
-  padding: 10px 16px;
+  padding: 10px 18px;
   border-radius: 999px;
   font-size: 13.5px;
+  font-weight: 500;
   color: var(--ink);
   background: var(--surface-translucent);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
   border: 1px solid var(--glass-edge);
   box-shadow: var(--shadow-float);
   animation: ltToastIn 0.6s var(--ease-bouncy);
 }
 .lt-toast.has-action {
-  padding: 6px 6px 6px 16px;
+  padding: 6px 6px 6px 18px;
   pointer-events: auto;
 }
 .lt-toast.is-leaving {
@@ -1516,8 +1654,8 @@ button.lt-entry {
   border-radius: 999px;
   padding: 8px 14px;
   min-height: 36px;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--ink);
+  color: var(--bg-1);
   font-weight: 600;
   font-size: 13px;
   cursor: pointer;
@@ -1546,15 +1684,15 @@ button.lt-entry {
   z-index: -1;
   border-radius: 8px;
   background: var(--seg-pill);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 3px 1px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--seg-shadow);
   transition: transform 0.55s var(--ease-snappy), width 0.55s var(--ease-snappy), height 0.55s var(--ease-snappy);
 }
 .lt-seg button {
-  padding: 8px 14px;
+  padding: 7px 14px;
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--ink-dim);
+  color: var(--ink-faint);
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
@@ -1613,7 +1751,7 @@ button.lt-entry {
 .lt-row-in {
   animation: ltRise 0.65s var(--ease-snappy) backwards;
 }
-/* Screens: each card rises in on a spring, a beat after the one before it.
+/* Screens: each block rises in on a spring, a beat after the one before it.
    Entrances use fill-mode "backwards" (never "both"): a transform left on a
    card would trap the fixed-position sheets and break sticky columns. */
 .lt-view > * {
@@ -1643,43 +1781,65 @@ button,
 .lt-btn {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  transition: var(--press), background-color 0.15s ease, filter 0.15s ease;
+  transition: var(--press), background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, color 0.15s ease;
 }
 button:not(:disabled):active,
 .lt-btn:active {
-  scale: 0.96;
+  scale: 0.97;
   transition-duration: 0.12s;
 }
 button[role="radio"]:active {
-  scale: 0.92;
+  scale: 0.94;
 }
 /* Rows as wide as their card would lurch at the usual press. */
 .lt-member:active,
 button.lt-entry:active {
-  scale: 0.985 !important;
+  scale: 0.99 !important;
 }
 /* With a mouse: a light response under the pointer. */
 @media (hover: hover) {
   .lt-btn:not(:disabled):hover,
   .lt-icon-btn:not(:disabled):hover,
   .lt-head-btn:hover {
-    filter: brightness(1.12);
+    background-color: var(--btn-hover);
+    border-color: var(--line);
   }
-  [data-theme="light"] .lt-btn:not(:disabled):hover,
-  [data-theme="light"] .lt-icon-btn:not(:disabled):hover,
-  [data-theme="light"] .lt-head-btn:hover {
-    filter: brightness(0.95);
+  .lt-btn.is-accent:not(:disabled):hover,
+  .lt-btn.is-primary:not(:disabled):hover {
+    background-color: var(--ink);
+    border-color: transparent;
+    opacity: 0.88;
+  }
+  .lt-btn.is-danger:not(:disabled):hover {
+    background-color: color-mix(in oklab, var(--danger) 15%, transparent);
+    border-color: color-mix(in oklab, var(--danger) 30%, transparent);
+  }
+  .lt-btn.is-danger-solid:not(:disabled):hover {
+    background-color: var(--danger-solid);
+    opacity: 0.9;
+  }
+  .lt-modal-head .lt-icon-btn:hover {
+    color: var(--ink);
+    background-color: var(--fill);
+    border-color: transparent;
   }
   .lt-member:hover,
   button.lt-entry:hover {
     background: var(--hover);
   }
   .lt-chip-btn:hover {
-    background: color-mix(in oklab, var(--accent) 13%, transparent);
+    border-color: color-mix(in oklab, var(--ink) 35%, transparent);
+    color: var(--ink);
   }
   .lt-seg button:not([aria-checked="true"]):hover,
   .lt-link:hover {
     color: var(--ink);
+  }
+  .lt-link:hover {
+    text-decoration-color: currentColor;
+  }
+  .lt-footer-logo:hover {
+    opacity: 1;
   }
 }
 
@@ -1687,15 +1847,16 @@ button.lt-entry:active {
 @media (min-width: 760px) {
   .lt-head-btn {
     width: auto;
-    padding: 0 16px 0 14px;
+    height: 38px;
+    padding: 0 15px 0 13px;
   }
   .lt-head-btn span {
     display: inline;
   }
-  /* Lookup and sign-in: the card stays readable; the notes spread out. */
+  /* Lookup and sign-in: one readable column; the notes spread out below. */
   .lt-page.is-lookup {
     max-width: 1000px;
-    padding-top: 28px;
+    padding-top: 36px;
   }
   .lt-header[data-route="lookup"] .lt-header-inner {
     max-width: 1000px;
@@ -1703,17 +1864,23 @@ button.lt-entry:active {
   .is-lookup > .lt-hero,
   .is-lookup > .lt-banner,
   .is-lookup > .lt-card:only-child {
-    max-width: 540px;
+    max-width: 440px;
     margin-inline: auto;
   }
-  .is-lookup > .lt-hero {
-    padding: 34px 36px 26px;
-    margin-bottom: 20px;
+  .is-lookup > .lt-banner {
+    max-width: 560px;
   }
-  .lt-facts {
+  .lt-card.lt-hero {
+    padding: 34px 0 40px;
+  }
+  .lt-hero-title {
+    font-size: 34px;
+  }
+  .lt-card.lt-facts {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 24px;
-    padding: 22px 24px;
+    gap: 32px;
+    padding: 32px 8px 40px;
+    margin-top: 0;
   }
   .lt-page.is-admin {
     max-width: 880px;
@@ -1726,7 +1893,7 @@ button.lt-entry:active {
   .lt-thead,
   .lt-member {
     display: grid;
-    grid-template-columns: 38px minmax(0, 2.4fr) minmax(0, 0.9fr) minmax(0, 1.2fr) 84px 84px minmax(0, 1fr);
+    grid-template-columns: 36px minmax(0, 2.4fr) minmax(0, 0.9fr) minmax(0, 1.2fr) 84px 84px minmax(0, 1fr);
     column-gap: 14px;
     align-items: center;
   }
@@ -1743,9 +1910,9 @@ button.lt-entry:active {
     border: none;
     background: none;
     color: var(--ink-faint);
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     text-align: left;
     cursor: pointer;
@@ -1779,7 +1946,7 @@ button.lt-entry:active {
     color: var(--ink);
   }
   .lt-member {
-    padding: 10px 18px;
+    padding: 11px 18px;
   }
   .lt-member-sub.is-phone,
   .lt-legend {
@@ -1788,6 +1955,10 @@ button.lt-entry:active {
   .lt-member-sub.is-desk,
   .lt-cell {
     display: block;
+  }
+  .lt-member-sub.is-desk {
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-faint);
   }
   .lt-cell {
     min-width: 0;
@@ -1808,14 +1979,29 @@ button.lt-entry:active {
   .lt-cell.is-updated.is-stale {
     color: var(--warn);
   }
+  /* In the table the column says the kind: just a dot and the figure. */
   .lt-pills {
     display: contents;
   }
   .lt-pill {
     justify-self: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
     min-width: 52px;
-    padding: 6px 8px;
+    padding: 4px 6px;
     font-size: 14px;
+    background: none;
+    border: none;
+  }
+  .lt-pill::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--tone);
   }
   .lt-pill small {
     display: none;
@@ -1830,9 +2016,9 @@ button.lt-entry:active {
     padding: calc(12px + var(--safe-top)) 12px calc(12px + var(--safe-bottom));
   }
   .lt-modal.is-sheet {
-    --modal-pad: 22px;
+    --modal-pad: 24px;
     max-height: none;
-    border-radius: 24px;
+    border-radius: 22px;
     animation: ltDrawerIn 0.55s var(--ease-soft), ltSheetFade 0.2s ease-out;
   }
   .lt-modal.is-sheet.is-closing {
@@ -1848,7 +2034,7 @@ button.lt-entry:active {
 @media (min-width: 960px) {
   .lt-page.is-record {
     max-width: 1100px;
-    padding-top: 20px;
+    padding-top: 28px;
     display: grid;
     grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
     grid-template-areas:
@@ -1857,7 +2043,7 @@ button.lt-entry:active {
       "balance leave"
       "back    leave";
     grid-template-rows: auto auto auto 1fr;
-    column-gap: 18px;
+    column-gap: 16px;
     align-items: start;
     align-content: start;
   }
@@ -1867,12 +2053,12 @@ button.lt-entry:active {
   .is-record > .lt-banner {
     grid-area: banner;
   }
-  .lt-area-person {
+  .lt-card.lt-area-person {
     grid-area: person;
     display: flex;
     align-items: center;
     gap: 24px;
-    padding: 20px 22px;
+    padding: 6px 2px 22px;
   }
   .lt-area-person .lt-person {
     flex: 1;
@@ -1883,10 +2069,11 @@ button.lt-entry:active {
     font-size: 20px;
   }
   .lt-area-person .lt-name {
-    font-size: 24px;
+    font-size: 28px;
+    letter-spacing: -0.026em;
   }
   .lt-area-person .lt-updated {
-    flex: 0 1 400px;
+    flex: 0 1 380px;
     margin-top: 0;
   }
   .lt-area-balance {
@@ -1894,7 +2081,7 @@ button.lt-entry:active {
   }
   .lt-area-leave {
     grid-area: leave;
-    padding: 20px 22px;
+    padding: 20px 24px;
   }
   .lt-area-back {
     grid-area: back;
@@ -1909,7 +2096,7 @@ button.lt-entry:active {
     padding-top: 20px;
     display: grid;
     grid-template-columns: 330px minmax(0, 1fr);
-    column-gap: 18px;
+    column-gap: 16px;
     align-items: start;
     /* The page fills the window; keep spare height below the rows. */
     align-content: start;
@@ -1945,7 +2132,7 @@ button.lt-entry:active {
 }
 @keyframes ltRise {
   from {
-    transform: translateY(22px);
+    transform: translateY(14px);
     opacity: 0;
   }
   to {
@@ -1955,7 +2142,7 @@ button.lt-entry:active {
 }
 @keyframes ltPopIn {
   0% {
-    transform: scale(0.4);
+    transform: scale(0.86);
     opacity: 0;
   }
   100% {
@@ -1965,14 +2152,8 @@ button.lt-entry:active {
 }
 @keyframes ltSwapIn {
   from {
-    transform: translateX(28px);
+    transform: translateX(20px);
     opacity: 0;
-  }
-}
-@keyframes ltGlow {
-  from {
-    opacity: 0;
-    transform: scale(0.6);
   }
 }
 @keyframes ltSheen {
@@ -2059,7 +2240,7 @@ button.lt-entry:active {
 }
 @keyframes ltCenterIn {
   from {
-    transform: translateY(14px) scale(0.88);
+    transform: translateY(10px) scale(0.94);
     opacity: 0;
   }
   to {
@@ -2069,13 +2250,13 @@ button.lt-entry:active {
 }
 @keyframes ltCenterOut {
   to {
-    transform: scale(0.96);
+    transform: scale(0.97);
     opacity: 0;
   }
 }
 @keyframes ltToastIn {
   from {
-    transform: translateY(26px) scale(0.86);
+    transform: translateY(26px) scale(0.9);
     opacity: 0;
   }
   to {
