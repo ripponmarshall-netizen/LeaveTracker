@@ -5,7 +5,7 @@ A small web app for tracking **sick** and **departmental leave** in the Portland
 - **Members** type their employment number (JFB and the digits after it) and see their own record: days allowed, taken and left for each kind of leave, every spell of leave with its dates, and **the date and time the record was last updated**. On a shared computer the number isn't remembered unless they switch **Remember my number** on.
 - **The leave officer** (one account) signs in to add members, set each year's allowances and record leave. Every change moves the "updated" date the member sees.
 
-It uses the same theme and motion as the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator) (dark and light themes, spring animations, pull-down sheets), but not its loading-screen animation. There's no build step: the files in this repo are the site.
+The look is quiet and monochrome, in dark and light themes: neutral surfaces with hairline edges, and ink-coloured buttons for the one thing to do on each screen. Colour is kept for meaning only: red for sick leave, blue for departmental, amber for over or out of date, green for up to date. The spring animations and pull-down sheets come from the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator). There's no build step: the files in this repo are the site.
 
 ---
 
