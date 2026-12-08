@@ -30,6 +30,7 @@ jobs:
           for f in index.html styles.css config.js app.js ui.js data.js logic.js \
                    vendor/preact-htm.js assets/jfb-crest.png \
                    assets/jfb-crest-96.png assets/jfb-logo.png apple-touch-icon.png \
+                   assets/fonts/courier-prime-400.woff2 assets/fonts/courier-prime-700.woff2 \
                    icon-192.png icon-512.png favicon.png neon/schema.sql neon/api.mjs; do
             test -s "$f" || { echo "missing: $f"; exit 1; }
           done

@@ -10,14 +10,14 @@ import {
   Card, SectionHead, SegToggle, AnimatedNumber, Collapse, Ring, AnimatedRow, Modal, ModalHead,
   Field, Switch, Spinner, showToast, ToastHost, askConfirm, ConfirmHost, cx,
   LockIcon, XIcon, SearchIcon, PlusIcon, ArrowLeftIcon, LogoutIcon, RefreshIcon, CalendarIcon,
-  ClockIcon, ShieldIcon, CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon,
+  CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon,
 } from "./ui.js";
 import * as L from "./logic.js";
 import { api, DEMO, DEMO_PASSWORD } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.1";
+const VERSION = "2.2";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 const CREST = "assets/jfb-crest.png";
 const CREST_SM = "assets/jfb-crest-96.png";
@@ -35,12 +35,25 @@ const media = (q) => typeof window !== "undefined" && !!window.matchMedia && mat
 const finePointer = () => media("(pointer: fine)");
 
 /* The employment-number box. JFB is printed in front, so members type only
-   the digits, on the number pad. A whole number pasted in works too. */
+   the digits, on the number pad. A whole number pasted in works too.
+   The big one on the lookup is a line of five blanks, as on a paper form:
+   each digit is typed onto its own blank, and the blank it goes to next
+   carries the caret. A real input lies over the blanks, unseen, and takes
+   the typing, so the number pad, pasting and screen readers work as usual. */
+const EMP_DIGITS = 5;
 function EmpNoInput({ value, onInput, big, inputRef, id, ...rest }) {
   const own = useRef(null);
   const ref = inputRef || own;
+  const chars = [...String(value || "")];
+  const blanks = Math.max(EMP_DIGITS, chars.length);
   return html`<div class=${cx("lt-empwrap", big && "is-big")} onClick=${() => ref.current?.focus()}>
     <span class="lt-empprefix" aria-hidden="true">${L.EMP_PREFIX}</span>
+    ${big && html`<span class=${cx("lt-slots", blanks > EMP_DIGITS && "is-long")} aria-hidden="true">
+      ${Array.from({ length: blanks }, (_, i) => html`<span key=${i}
+        class=${cx("lt-slot", i < chars.length && "is-filled", i === chars.length && "is-next")}>
+        ${chars[i] && html`<span key=${chars[i]} class="lt-slot-char">${chars[i]}</span>`}
+      </span>`)}
+    </span>`}
     <input id=${id} ref=${ref} class=${cx("lt-input", big ? "lt-empno" : "mono")} value=${value}
       onInput=${(e) => onInput(e.currentTarget.value.replace(/^\s*(?:jfb)?[\s-]*/i, ""))}
       inputmode=${NUMPAD} autocomplete="off" autocapitalize="characters" spellcheck=${false} maxlength="10" ...${rest} />
@@ -132,7 +145,7 @@ function Footer({ pref, setPref }) {
         options=${[{ v: "auto", l: "Auto" }, { v: "light", l: "Light" }, { v: "dark", l: "Dark" }]} />
     </div>
     <div>${CREDIT}</div>
-    <div>Leave Tracker v${VERSION} · <a class="lt-link" href="#admin">Leave officer</a></div>
+    <div>Leave Tracker <span class="lt-typed">v${VERSION}</span> · <a class="lt-link" href="#admin">Leave officer</a></div>
   </footer>`;
 }
 
@@ -219,7 +232,7 @@ function LookupView({ onFound }) {
       <form onSubmit=${submit} novalidate>
         <label class="sr-only" for="emp">Employment number, the digits after JFB</label>
         <div ref=${boxRef}>
-          <${EmpNoInput} big id="emp" inputRef=${inputRef} value=${emp} placeholder="00000"
+          <${EmpNoInput} big id="emp" inputRef=${inputRef} value=${emp}
             onInput=${(v) => { setEmp(v); if (error) setError(""); }}
             enterkeyhint="search" aria-invalid=${error ? "true" : "false"}
             aria-describedby=${error ? "emp-error" : undefined} />
@@ -235,19 +248,19 @@ function LookupView({ onFound }) {
       </form>
     <//>
     <${Card} class="lt-facts">
-      <${Fact} icon=${CalendarIcon} title="Sick and departmental leave"
+      <${Fact} no="01" title="Sick and departmental leave"
         text="Days allowed, taken and left, for this year and the years before." />
-      <${Fact} icon=${ClockIcon} title="When it was last updated"
+      <${Fact} no="02" title="When it was last updated"
         text="Your record shows the date and time the leave officer last changed it." />
-      <${Fact} icon=${ShieldIcon} title="Kept by the leave officer"
+      <${Fact} no="03" title="Kept by the leave officer"
         text=${`Only ${CONTACT} can change records. If something looks wrong, speak to them.`} />
     <//>
   </main>`;
 }
 
-function Fact({ icon: Icon, title, text }) {
+function Fact({ no, title, text }) {
   return html`<div class="lt-fact">
-    <span class="lt-fact-icon" aria-hidden="true"><${Icon} size=${17} /></span>
+    <span class="lt-fact-no" aria-hidden="true">${no}</span>
     <div><div class="lt-fact-title">${title}</div><div class="lt-fact-text">${text}</div></div>
   </div>`;
 }
@@ -350,7 +363,7 @@ function RecordView({ record, onBack, onUpdate }) {
     }
   };
   const joined = L.joinYear(record.emp_no);
-  const meta = [`Emp. No. ${record.emp_no}`, L.rankLabel(record.rank), record.station, joined && `Joined ${joined}`].filter(Boolean).join(" · ");
+  const meta = [L.rankLabel(record.rank), record.station, joined && `Joined ${joined}`].filter(Boolean).join(" · ");
   return html`<main class="lt-page lt-view is-record">
     <${DemoBanner} />
     <${Card} class="lt-area-person">
@@ -358,19 +371,19 @@ function RecordView({ record, onBack, onUpdate }) {
         <span class="lt-avatar" aria-hidden="true">${L.initials(record.full_name)}</span>
         <div style="min-width:0">
           <h1 class="lt-name">${record.full_name}</h1>
-          <div class="lt-meta">${meta}</div>
+          <div class="lt-meta"><span class="lt-typed">${record.emp_no}</span>${meta && ` · ${meta}`}</div>
         </div>
       </div>
       <${UpdatedLine} iso=${record.updated_at} onRefresh=${refresh} busy=${busy} />
     <//>
     <${Card} class="lt-area-balance">
-      <${SectionHead} title="Your balance" subtitle=${`Leave in ${year}`}
+      <${SectionHead} no="01" title="Your balance" subtitle=${`Leave in ${year}`}
         right=${years.length > 1 && html`<${SegToggle} small label="Year" value=${year} onChange=${setYear}
           options=${years.map((y) => ({ v: y, l: String(y) }))} />`} />
       <${Balances} sum=${sum} year=${year} />
     <//>
     <${Card} class="lt-area-leave">
-      <${SectionHead} title=${`Leave taken in ${year}`}
+      <${SectionHead} no="02" title=${`Leave taken in ${year}`}
         subtitle=${sum.entries.length ? plural(sum.entries.length, "entry", "entries") : null} />
       ${kindsThisYear.length > 1 && html`<div style="margin:-4px 0 6px">
         <${SegToggle} small full label="Show" value=${showing} onChange=${setFilter}
@@ -614,7 +627,7 @@ function MemberRow({ m, year, onOpen }) {
     <span class="lt-avatar" aria-hidden="true">${L.initials(m.full_name)}</span>
     <span class="lt-member-main">
       <span class="lt-member-name">${m.full_name}</span>
-      <span class="lt-member-sub is-phone">${[m.emp_no, rank, m.station, !m.active && "Inactive"].filter(Boolean).join(" · ")}</span>
+      <span class="lt-member-sub is-phone"><span class="lt-typed">${m.emp_no}</span>${[rank, m.station, !m.active && "Inactive"].filter(Boolean).map((x) => ` · ${x}`)}</span>
       <span class="lt-member-sub is-desk">${m.emp_no}${m.active ? "" : " · Inactive"}</span>
     </span>
     <span class="lt-cell is-rank">${rank || "–"}</span>
@@ -699,7 +712,7 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
   const sum = L.summarise(member, year);
   const rankAllowance = table[L.findRank(member.rank)?.id] || null;
   const joined = L.joinYear(member.emp_no);
-  const meta = [member.emp_no, L.rankLabel(member.rank), member.station, joined && `Joined ${joined}`, !member.active && "Inactive"].filter(Boolean).join(" · ");
+  const meta = [L.rankLabel(member.rank), member.station, joined && `Joined ${joined}`, !member.active && "Inactive"].filter(Boolean).join(" · ");
   return html`<${Modal} sheet label=${member.full_name} maxWidth=${560} onClose=${onClose}>
     ${(close) => html`
       <${ModalHead} onClose=${close}>
@@ -707,7 +720,7 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
           <span class="lt-avatar is-md" aria-hidden="true">${L.initials(member.full_name)}</span>
           <div style="min-width:0">
             <div class="lt-modal-title">${member.full_name}</div>
-            <div class="lt-meta">${meta}</div>
+            <div class="lt-meta"><span class="lt-typed">${member.emp_no}</span>${meta && ` · ${meta}`}</div>
           </div>
         </div>
       <//>

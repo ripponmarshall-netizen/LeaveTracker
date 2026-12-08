@@ -23,10 +23,11 @@ export function Card({ class: cls, children, ...rest }) {
   return html`<section class=${cx("lt-card", cls)} ...${rest}>${children}</section>`;
 }
 
-export function SectionHead({ title, subtitle, right }) {
+/* `no` numbers a section ("01"), as on a printed form. */
+export function SectionHead({ title, subtitle, right, no }) {
   return html`<div class="lt-head">
     <div style="min-width:0">
-      <div class="lt-head-title">${title}</div>
+      <div class="lt-head-title">${no && html`<span class="lt-head-no" aria-hidden="true">${no}</span>`}${title}</div>
       ${subtitle && html`<div class="lt-head-sub">${subtitle}</div>`}
     </div>
     ${right}
