@@ -69,6 +69,7 @@ jobs:
           npm ci --no-audit --no-fund
           npx -y neon@9.15.1 deploy --branch production --no-env-pull --yes
           url=$(npx -y neon@9.15.1 functions get api --branch production -o json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log((j.function||j).invocation_url||"")})')
+          url="${url%/}"  # Neon gives it with a trailing slash; "$url/" would ask for "//"
           echo "API address: $url"
           echo "### API address for config.js" >> "$GITHUB_STEP_SUMMARY"
           echo "\`$url\`" >> "$GITHUB_STEP_SUMMARY"
