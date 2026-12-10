@@ -292,7 +292,9 @@ try {
   await pg2.goto(`http://localhost:${SITE}/#admin`); await pg2.waitForSelector(".lt-member"); await pg2.waitForTimeout(600);
   await pg2.getByText("Andre Clarke", { exact: true }).click();
   const sh = pg2.locator(".lt-modal.is-sheet"); await sh.waitFor();
-  if (!(await pg2.evaluate(() => document.documentElement.classList.contains("lt-locked")))) throw new Error("UI: page behind the sheet isn't locked");
+  // The lock is set just after the sheet first paints, so wait for it.
+  const locked = (on) => pg2.waitForFunction((v) => document.documentElement.classList.contains("lt-locked") === v, on, { timeout: 3000 }).then(() => true, () => false);
+  if (!(await locked(true))) throw new Error("UI: page behind the sheet isn't locked");
   const shEl = await sh.elementHandle();
   await sh.getByRole("radio", { name: "Details" }).click();
   await sh.getByLabel("Employment number").fill("09117");
@@ -310,7 +312,7 @@ try {
   if (!(await pg2.getByText("Andre Clarke", { exact: true }).count())) throw new Error("UI delete: the list changed before the sheet slid away");
   await sh.waitFor({ state: "detached" });
   await pg2.waitForFunction(() => ![...document.querySelectorAll(".lt-member-name")].some((e) => e.textContent === "Andre Clarke"));
-  if (await pg2.evaluate(() => document.documentElement.classList.contains("lt-locked"))) throw new Error("UI: page still locked after the sheet closed");
+  if (!(await locked(false))) throw new Error("UI: page still locked after the sheet closed");
   if ((await q("select count(*)::int n from members where emp_no = 'JFB09117'"))[0].n !== 0) throw new Error("UI delete: member still stored");
   console.log("✓ UI: deleting a member slides the sheet away, then takes them off the list");
   if (errs.length) throw new Error("page errors: " + JSON.stringify(errs));
