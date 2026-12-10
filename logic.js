@@ -176,8 +176,10 @@ export function fmtStamp(iso) {
     .toLowerCase();
   return `${date} at ${time}`;
 }
-/* "today", "yesterday", "3 days ago", "2 weeks ago", "1 month ago",
-   "4 months ago", "2 years ago". */
+/* "today", "yesterday", "3 days ago", "2 weeks ago", "8 weeks ago",
+   "2 months ago", "2 years ago". Never goes backwards as days pass: weeks
+   run to 8, so months start at 2 ("8 weeks ago" then "1 month ago" would
+   read as more recent). */
 export function fmtAgo(iso, now = new Date()) {
   const then = todayISO(new Date(iso)), today = todayISO(now);
   const days = daysInclusive(then, today) - 1;
@@ -186,8 +188,8 @@ export function fmtAgo(iso, now = new Date()) {
   if (days === 1) return "yesterday";
   if (days < 14) return `${days} days ago`;
   if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
-  const months = Math.floor(days / 30.44);
-  if (months < 24) return months === 1 ? "1 month ago" : `${months} months ago`;
+  const months = Math.max(2, Math.floor(days / 30.44));
+  if (months < 24) return `${months} months ago`;
   return `${Math.floor(days / 365.25)} years ago`;
 }
 /* Not touched in this many days: the record shows a "may be out of date" mark. */
@@ -208,7 +210,7 @@ export function initials(name) {
 }
 
 /* ----- ranks ----- */
-/* The Brigade's ranks in the Division, lowest first; Supt. is the highest
+/* The ranks in the Division, lowest first; Supt. is the highest
    here. `abbr` is what a member's record holds and shows; `id` files each
    rank's allowance and must never change. To add a rank, add a line in its
    place. */
@@ -359,7 +361,7 @@ export function parseCsv(text) {
 }
 
 const HEADINGS = {
-  emp_no: ["empno", "employmentnumber", "employmentno", "number"],
+  emp_no: ["empno", "employmentnumber", "employmentno", "employeenumber", "employeeno", "empnumber", "number"],
   full_name: ["fullname", "name"],
   rank: ["rank"],
   station: ["station"],
@@ -452,8 +454,11 @@ export function membersFromBackup(text, existing = []) {
   return out;
 }
 
+/* A text cell starting with = + - @ would run as a formula in Excel or
+   Sheets, so it gets a leading ' (shown as text). Numbers are left alone. */
 const csvCell = (v) => {
-  const t = String(v ?? "");
+  let t = String(v ?? "");
+  if (typeof v === "string" && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
   return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
 /* Every leave entry, one row each, for a spreadsheet. */

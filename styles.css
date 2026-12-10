@@ -1,9 +1,10 @@
-/* Leave Tracker — Portland Division, Jamaica Fire Brigade.
+/* Portland Division Leave Tracker.
 
    The look: a station logbook, kept tidy. Surfaces are neutral greys with
    hairline edges. Colour is kept for what it means and nothing else: red
    for sick leave, blue for departmental, amber for over or out of date,
-   green for up to date. The crest carries the Brigade's colours.
+   green for up to date. The mark (a calendar) carries the two leave
+   colours as its dots.
 
    Two voices. Prose and headings are in the system sans. Anything that is
    part of the record (numbers, dates, the employment number, labels, the
@@ -171,6 +172,11 @@ body {
 html {
   overscroll-behavior: none;
 }
+/* A dialog or sheet is open: the page behind stays put. (ui.js pads the
+   page by the scrollbar's width meanwhile, so nothing shifts sideways.) */
+html.lt-locked {
+  overflow: hidden;
+}
 /* San Francisco on Apple devices; Geist (loaded in index.html) elsewhere. */
 body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Geist", system-ui, sans-serif;
@@ -214,6 +220,9 @@ h1 {
   position: absolute;
   width: 1px;
   height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
@@ -231,7 +240,8 @@ input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
 button:focus-visible,
-a:focus-visible {
+a:focus-visible,
+.lt-btn:has(> input.sr-only:focus-visible) {
   outline: 2px solid color-mix(in oklab, var(--ink) 55%, transparent);
   outline-offset: 2px;
 }
@@ -299,11 +309,18 @@ a:focus-visible {
   text-decoration: none;
   border-radius: 10px;
 }
-.lt-header-crest {
-  width: 30px;
-  height: 30px;
+/* The mark: a calendar on a quiet tile, like the home-screen icon. */
+.lt-mark {
+  width: 34px;
+  height: 34px;
   flex-shrink: 0;
-  object-fit: contain;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--bg-1);
+  border: 1px solid var(--card-edge);
+  box-shadow: var(--card-shadow);
 }
 .lt-header-title {
   min-width: 0;
@@ -809,7 +826,7 @@ input.lt-switch:checked::before {
 }
 
 /* ----- lookup and sign-in ----- */
-/* No card here: the crest, a title and one box, standing on the page. */
+/* No card here: the mark, a title and one box, standing on the page. */
 .lt-card.lt-hero {
   background: transparent;
   border: none;
@@ -819,25 +836,27 @@ input.lt-switch:checked::before {
   padding: 30px 4px 18px;
   margin-bottom: 0;
 }
-.lt-hero-crest {
-  position: relative;
-  width: 84px;
-  height: 84px;
+.lt-hero-mark {
+  width: 72px;
+  height: 72px;
   margin: 0 auto 20px;
-}
-.lt-hero-crest.is-sm {
-  width: 64px;
-  height: 64px;
-}
-.lt-hero-crest img {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+  color: var(--ink);
+  background: var(--bg-1);
+  border: 1px solid var(--card-edge);
+  box-shadow: var(--card-shadow);
   animation: ltPopIn 0.8s var(--ease-snappy) 0.08s backwards;
 }
-[data-theme="light"] .lt-hero-crest img {
-  filter: drop-shadow(0 10px 16px rgba(20, 20, 24, 0.16));
+.lt-hero-mark.is-sm {
+  width: 60px;
+  height: 60px;
+  border-radius: 17px;
+  color: var(--ink-dim);
+}
+[data-theme="light"] .lt-hero-mark {
+  box-shadow: var(--card-shadow), 0 10px 22px -12px rgba(20, 20, 24, 0.2);
 }
 .lt-hero-title {
   font-size: 30px;
@@ -1629,13 +1648,6 @@ button.lt-entry {
   line-height: 1.7;
   animation: ltFadeIn 0.5s ease-out 0.3s backwards;
 }
-.lt-footer-logo {
-  display: block;
-  height: 34px;
-  width: auto;
-  margin: 0 auto 12px;
-  opacity: 0.85;
-}
 
 /* ----- dialogs, sheets and toasts ----- */
 /* A dimmed backdrop (no blur: re-blurring the whole screen on every frame
@@ -1988,9 +2000,6 @@ button.lt-entry:active {
   }
   .lt-link:hover {
     text-decoration-color: currentColor;
-  }
-  .lt-footer-logo:hover {
-    opacity: 1;
   }
 }
 

@@ -10,18 +10,15 @@ import {
   Card, SectionHead, SegToggle, AnimatedNumber, Collapse, Ring, AnimatedRow, Modal, ModalHead,
   Field, Switch, Spinner, showToast, ToastHost, askConfirm, ConfirmHost, cx,
   LockIcon, XIcon, SearchIcon, PlusIcon, ArrowLeftIcon, LogoutIcon, RefreshIcon, CalendarIcon,
-  CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon,
+  CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon, MarkIcon,
 } from "./ui.js";
 import * as L from "./logic.js";
 import { api, DEMO, DEMO_PASSWORD } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.2";
+const VERSION = "2.3";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
-const CREST = "assets/jfb-crest.png";
-const CREST_SM = "assets/jfb-crest-96.png";
-const LOGO = "assets/jfb-logo.png";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
 const daysWord = (n) => (Math.abs(L.roundHalf(n)) === 1 ? "day" : "days");
@@ -55,7 +52,14 @@ function EmpNoInput({ value, onInput, big, inputRef, id, ...rest }) {
       </span>`)}
     </span>`}
     <input id=${id} ref=${ref} class=${cx("lt-input", big ? "lt-empno" : "mono")} value=${value}
-      onInput=${(e) => onInput(e.currentTarget.value.replace(/^\s*(?:jfb)?[\s-]*/i, ""))}
+      onInput=${(e) => {
+        // A pasted "JFB 14027" keeps only the digits. Put the cleaned text
+        // back in the box too: when it matches what's already held, there's
+        // no re-render to do it.
+        const el = e.currentTarget, v = el.value.replace(/^\s*(?:jfb)?[\s-]*/i, "");
+        if (v !== el.value) el.value = v;
+        onInput(v);
+      }}
       inputmode=${NUMPAD} autocomplete="off" autocapitalize="characters" spellcheck=${false} maxlength="10" ...${rest} />
   </div>`;
 }
@@ -122,11 +126,11 @@ function Header({ route }) {
   }, []);
   return html`<header class=${cx("lt-header", scrolled && "is-scrolled")} data-route=${route || "lookup"}>
     <div class="lt-header-inner">
-      <a class="lt-brand" href="#" aria-label="Leave Tracker, check your leave">
-        <img class="lt-header-crest" src=${CREST_SM} alt="" width="34" height="34" />
+      <a class="lt-brand" href="#" aria-label="Portland Division Leave Tracker, check your leave">
+        <span class="lt-mark" aria-hidden="true"><${MarkIcon} size=${19} /></span>
         <span class="lt-header-title">
           <span class="lt-header-name">Leave Tracker</span>
-          <span class="lt-header-sub">Portland Division · Jamaica Fire Brigade</span>
+          <span class="lt-header-sub">Portland Division</span>
         </span>
       </a>
       ${route === "admin"
@@ -138,14 +142,13 @@ function Header({ route }) {
 
 function Footer({ pref, setPref }) {
   return html`<footer class="lt-footer">
-    <img class="lt-footer-logo" src=${LOGO} alt="Jamaica Fire Brigade" />
     <div>Questions about your record? Speak to ${CONTACT}.</div>
     <div style="margin:12px 0 8px">
       <${SegToggle} small label="Theme" value=${pref} onChange=${setPref}
         options=${[{ v: "auto", l: "Auto" }, { v: "light", l: "Light" }, { v: "dark", l: "Dark" }]} />
     </div>
     <div>${CREDIT}</div>
-    <div>Leave Tracker <span class="lt-typed">v${VERSION}</span> · <a class="lt-link" href="#admin">Leave officer</a></div>
+    <div>Portland Division Leave Tracker <span class="lt-typed">v${VERSION}</span> · <a class="lt-link" href="#admin">Leave officer</a></div>
   </footer>`;
 }
 
@@ -223,9 +226,7 @@ function LookupView({ onFound }) {
   return html`<main class="lt-page lt-view is-lookup">
     <${DemoBanner} />
     <${Card} class="lt-hero">
-      <div class="lt-hero-crest">
-        <img src=${CREST} alt="Jamaica Fire Brigade crest" width="104" height="104" />
-      </div>
+      <div class="lt-hero-mark" aria-hidden="true"><${MarkIcon} size=${38} /></div>
       <div class="lt-unit">Portland Division</div>
       <h1 class="lt-hero-title">Check your leave</h1>
       <p>Enter your employment number to see your sick and departmental leave, and when your record was last updated.</p>
@@ -445,6 +446,15 @@ function AdminView() {
     setAdmin(null);
     setMembers(null);
     setLoadErr("");
+    // Signed out (or the sign-in ran out): nothing open is left waiting to
+    // reappear after the next sign-in.
+    setSheet(null);
+    setJump(null);
+    setEntry(null);
+    setAdding(false);
+    setRankDlg(false);
+    setImporting(false);
+    setDownloading(false);
     if (!user) return;
     api.isAdmin().then(setAdmin, (e) => {
       setAdmin(false);
@@ -487,6 +497,10 @@ function AdminView() {
         const rest = (list || []).filter((x) => x.emp_no !== emp && x.emp_no !== newEmp);
         return (m ? [...rest, m] : rest).sort(byName);
       });
+      // A new number: the open sheet follows it in the same render as the
+      // list, so it never finds nobody and closes (losing its tab and a
+      // promotion's next step).
+      if (m && newEmp !== emp) setSheet((s) => (s?.emp === emp ? { ...s, emp: newEmp } : s));
     } catch (e) {
       showToast(e.message);
     }
@@ -581,8 +595,8 @@ function AdminView() {
         onClose=${() => { setSheet(null); setJump(null); }}
         onAddLeave=${(y) => setEntry({ emp: sheetMember.emp_no, entry: null, year: y })}
         onEditLeave=${(e) => setEntry({ emp: sheetMember.emp_no, entry: e, year: L.yearOf(e.start_date) })}
-        onChanged=${(newEmp) => { const done = refreshOne(sheet.emp, newEmp); if (newEmp && newEmp !== sheet.emp) setSheet({ ...sheet, emp: newEmp }); return done; }}
-        onDeleted=${() => { const emp = sheet.emp; setSheet(null); setMembers((l) => l.filter((m) => m.emp_no !== emp)); }} />`}
+        onChanged=${(newEmp) => refreshOne(sheet.emp, newEmp || sheet.emp)}
+        onDeleted=${(emp) => setMembers((l) => (l || []).filter((m) => m.emp_no !== emp))} />`}
     ${entry && html`<${EntryDialog} ...${entry}
         name=${(members || []).find((m) => m.emp_no === entry.emp)?.full_name}
         onClose=${() => setEntry(null)}
@@ -663,9 +677,7 @@ function SignIn() {
   return html`<main class="lt-page lt-view is-lookup">
     <${DemoBanner} admin />
     <${Card} class="lt-hero">
-      <div class="lt-hero-crest is-sm">
-        <img src=${CREST} alt="" width="72" height="72" />
-      </div>
+      <div class="lt-hero-mark is-sm" aria-hidden="true"><${LockIcon} size=${26} /></div>
       <div class="lt-unit">Leave officer</div>
       <h1 class="lt-hero-title">Sign in</h1>
       <p>Sign in to add members and keep their sick and departmental leave up to date.</p>
@@ -699,6 +711,9 @@ function NotAdmin({ user, error }) {
 /* ------------------------------------------------- one member's sheet */
 function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, onClose, onAddLeave, onEditLeave, onChanged, onDeleted }) {
   const [tab, setTab] = useState(initialTab || "leave");
+  // Deleted: the sheet slides away first, then the member leaves the list.
+  // (Taking them off the list at once would pull the sheet out mid-animation.)
+  const deleted = useRef(null);
   const [year, setYear] = useState(initialYear);
   // Set when the officer saves a new rank (a promotion): the Allowance tab
   // then offers the new rank's allowance.
@@ -713,7 +728,11 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
   const rankAllowance = table[L.findRank(member.rank)?.id] || null;
   const joined = L.joinYear(member.emp_no);
   const meta = [L.rankLabel(member.rank), member.station, joined && `Joined ${joined}`, !member.active && "Inactive"].filter(Boolean).join(" · ");
-  return html`<${Modal} sheet label=${member.full_name} maxWidth=${560} onClose=${onClose}>
+  const closed = () => {
+    onClose();
+    if (deleted.current) onDeleted(deleted.current);
+  };
+  return html`<${Modal} sheet label=${member.full_name} maxWidth=${560} onClose=${closed}>
     ${(close) => html`
       <${ModalHead} onClose=${close}>
         <div class="lt-person">
@@ -748,7 +767,7 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
           onSaved=${() => { setPromoted(false); onChanged(); }} />
       </div>`}
       ${tab === "details" && html`<div class="lt-swap">
-        <${MemberForm} member=${member} onDeleted=${() => { close(); onDeleted(); }}
+        <${MemberForm} member=${member} onDeleted=${() => { deleted.current = member.emp_no; close(); }}
           onSaved=${async (emp, newRank) => {
             await onChanged(emp);
             if (!newRank) return;
@@ -1136,7 +1155,9 @@ function ImportDialog({ members, table, onClose, onDone }) {
     [text, existing],
   );
   const pick = async (e) => {
-    const file = e.currentTarget.files?.[0];
+    const input = e.currentTarget, file = input.files?.[0];
+    // Cleared, so choosing the same file again (after fixing it) still counts.
+    input.value = "";
     if (!file) return;
     if (file.size > 5_000_000) return setError("That file is too big to be a member list.");
     setError("");
@@ -1156,7 +1177,7 @@ function ImportDialog({ members, table, onClose, onDone }) {
         try {
           const n = res.add.length ? await api.importMembers(res.add) : 0;
           if (restoreTable) await api.saveRankAllowances(res.rankAllowances);
-          showToast(restoreTable ? `${members_(n)} added, and the rank allowances` : `${members_(n)} added`);
+          showToast(!restoreTable ? `${members_(n)} added` : n ? `${members_(n)} added, and the rank allowances` : "Rank allowances restored");
           onDone();
           close();
         } catch (err) {

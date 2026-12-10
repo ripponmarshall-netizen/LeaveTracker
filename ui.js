@@ -163,24 +163,49 @@ export function ToastHost() {
     window.addEventListener("lt-toast", on);
     return () => window.removeEventListener("lt-toast", on);
   }, []);
-  if (!toast) return null;
-  return html`<div class="lt-toast-wrap" aria-live="polite">
-    <div key=${toast.id} class=${cx("lt-toast", toast.action && "has-action", toast.leaving && "is-leaving")}>
+  // The live region stays in the page; screen readers miss one that appears
+  // together with its message.
+  return html`<div class="lt-toast-wrap" role="status" aria-live="polite">
+    ${toast && html`<div key=${toast.id} class=${cx("lt-toast", toast.action && "has-action", toast.leaving && "is-leaving")}>
       <span>${toast.message}</span>
       ${toast.action && html`<button type="button" onClick=${() => { toast.action.onClick?.(); dismiss(); }}>${toast.action.label}</button>`}
-    </div>
+    </div>`}
   </div>`;
 }
 
 /* ----- dialogs and sheets ----- */
 
-// Open dialogs, top last: Escape closes only the top one.
+// Open dialogs, top last: Escape closes only the top one, and Tab stays
+// inside it. While any is open the page behind doesn't scroll.
 const stack = [];
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+function lockPage() {
+  const root = document.documentElement, on = stack.length > 0;
+  if (on === root.classList.contains("lt-locked")) return;
+  // A desktop scrollbar's room is kept while it's hidden (0 on phones).
+  root.style.paddingRight = on ? `${Math.max(0, window.innerWidth - root.clientWidth)}px` : "";
+  root.classList.toggle("lt-locked", on);
+}
 if (typeof window !== "undefined") {
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && stack.length) {
+    const top = stack[stack.length - 1];
+    if (!top) return;
+    if (e.key === "Escape") {
       e.preventDefault();
-      stack[stack.length - 1].current();
+      top.close.current();
+      return;
+    }
+    if (e.key !== "Tab" || !top.el.current) return;
+    const box = top.el.current;
+    const els = [...box.querySelectorAll(FOCUSABLE)].filter((el) => !el.closest("[inert]") && el.getClientRects().length);
+    if (!els.length) return e.preventDefault();
+    const first = els[0], last = els[els.length - 1], at = document.activeElement;
+    if (e.shiftKey && (at === first || at === box || !box.contains(at))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (at === last || !box.contains(at))) {
+      e.preventDefault();
+      first.focus();
     }
   });
 }
@@ -325,12 +350,15 @@ export function Modal({ onClose, sheet, label, maxWidth = 520, zIndex = 70, role
   }, []);
   const closeRef = useRef(close);
   useEffect(() => {
-    stack.push(closeRef);
+    const entry = { close: closeRef, el: ref };
+    stack.push(entry);
+    lockPage();
     const prev = document.activeElement;
     ref.current?.focus({ preventScroll: true });
     return () => {
-      const i = stack.indexOf(closeRef);
+      const i = stack.indexOf(entry);
       if (i >= 0) stack.splice(i, 1);
+      lockPage();
       if (prev && prev.focus && document.contains(prev)) prev.focus({ preventScroll: true });
     };
   }, []);
@@ -429,6 +457,11 @@ export const RefreshIcon = ({ size = 17 }) =>
   svg(size, html`<path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" />`);
 export const CalendarIcon = ({ size = 18 }) =>
   svg(size, html`<rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" />`);
+/* The app's mark (also the home-screen icon): a calendar with a dot for each
+   kind of leave, in their colours. */
+export const MarkIcon = ({ size = 18 }) =>
+  svg(size, html`<rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" />
+    <circle cx="9" cy="15.25" r="1.85" fill="var(--sick)" stroke="none" /><circle cx="15" cy="15.25" r="1.85" fill="var(--dept)" stroke="none" />`);
 export const ClockIcon = ({ size = 18 }) => svg(size, html`<circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" />`);
 export const ShieldIcon = ({ size = 18 }) =>
   svg(size, html`<path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.3-7.5 9.5-4.3-1.2-7.5-5-7.5-9.5V6z" /><path d="M9 12l2 2 4-4" />`);

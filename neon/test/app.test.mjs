@@ -282,6 +282,39 @@ try {
   if (!(bal.x + bal.width <= lv.x && Math.abs(bal.y - lv.y) < 2)) throw new Error("UI desktop: record is not in two columns");
   if (out) await desk.screenshot({ path: `${out}/E6-desktop-record.png` });
   console.log("✓ UI on a computer: table sorts, side panel, two-column record, ready to type, not remembered");
+  if ((await desk.evaluate(() => document.images.length)) !== 0) throw new Error("UI: an image (logo or crest) is on the page");
+  if (!(await desk.locator(".lt-header-sub").textContent()).includes("Portland Division")) throw new Error("UI: header doesn't say Portland Division");
+  console.log("✓ UI: no logo or crest, just the Portland Division Leave Tracker mark");
+
+  // UI: a new number and a new rank saved together. The sheet stays open
+  // throughout (it used to close and reopen on the Leave tab, losing the
+  // promotion), and then a delete slides it away before the list changes.
+  await pg2.goto(`http://localhost:${SITE}/#admin`); await pg2.waitForSelector(".lt-member"); await pg2.waitForTimeout(600);
+  await pg2.getByText("Andre Clarke", { exact: true }).click();
+  const sh = pg2.locator(".lt-modal.is-sheet"); await sh.waitFor();
+  // The lock is set just after the sheet first paints, so wait for it.
+  const locked = (on) => pg2.waitForFunction((v) => document.documentElement.classList.contains("lt-locked") === v, on, { timeout: 3000 }).then(() => true, () => false);
+  if (!(await locked(true))) throw new Error("UI: page behind the sheet isn't locked");
+  const shEl = await sh.elementHandle();
+  await sh.getByRole("radio", { name: "Details" }).click();
+  await sh.getByLabel("Employment number").fill("09117");
+  await sh.getByLabel("Rank").selectOption("D/O.");
+  await sh.getByRole("button", { name: "Save details" }).click();
+  await sh.locator(".lt-promo").waitFor();
+  if (!(await shEl.evaluate((el) => el.isConnected))) throw new Error("UI renumber: the sheet closed and reopened");
+  if (await sh.getByRole("radio", { name: "Allowance" }).getAttribute("aria-checked") !== "true") throw new Error("UI renumber + promotion: not on Allowance");
+  if (!(await sh.locator(".lt-meta").textContent()).includes("JFB09117")) throw new Error("UI renumber: sheet shows the old number");
+  console.log("✓ UI: a new number and rank together keep the sheet open and go on to the allowance");
+  await sh.getByRole("radio", { name: "Details" }).click();
+  await sh.getByRole("button", { name: "Delete member" }).click();
+  await pg2.locator("[role=alertdialog]").getByRole("button", { name: "Delete" }).click();
+  await pg2.locator(".lt-modal.is-sheet.is-closing").waitFor();
+  if (!(await pg2.getByText("Andre Clarke", { exact: true }).count())) throw new Error("UI delete: the list changed before the sheet slid away");
+  await sh.waitFor({ state: "detached" });
+  await pg2.waitForFunction(() => ![...document.querySelectorAll(".lt-member-name")].some((e) => e.textContent === "Andre Clarke"));
+  if (!(await locked(false))) throw new Error("UI: page still locked after the sheet closed");
+  if ((await q("select count(*)::int n from members where emp_no = 'JFB09117'"))[0].n !== 0) throw new Error("UI delete: member still stored");
+  console.log("✓ UI: deleting a member slides the sheet away, then takes them off the list");
   if (errs.length) throw new Error("page errors: " + JSON.stringify(errs));
   console.log("✓ App against the API: all checks passed");
 } finally {
