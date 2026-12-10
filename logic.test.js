@@ -152,7 +152,8 @@ t("updated stamp in Jamaica time", () => {
   assert.equal(L.fmtAgo("2026-12-06T13:00:00Z", now), "yesterday");
   assert.equal(L.fmtAgo("2026-12-01T13:00:00Z", now), "6 days ago");
   assert.equal(L.fmtAgo("2026-11-01T13:00:00Z", now), "5 weeks ago");
-  assert.equal(L.fmtAgo("2026-10-08T13:00:00Z", now), "1 month ago"); // 60 days: not "1 months"
+  assert.equal(L.fmtAgo("2026-10-12T13:00:00Z", now), "8 weeks ago"); // 56 days
+  assert.equal(L.fmtAgo("2026-10-08T13:00:00Z", now), "2 months ago"); // 60 days: not back to "1 month"
   assert.equal(L.fmtAgo("2026-06-01T13:00:00Z", now), "6 months ago");
   assert.equal(L.fmtAgo("2024-06-01T13:00:00Z", now), "2 years ago");
   assert.ok(!L.isStale("2026-11-01T13:00:00Z", now));
@@ -379,6 +380,10 @@ t("leave as a spreadsheet", () => {
   assert.equal(lines.length, 3);
   assert.equal(lines[1], "JFB14027,Kerry-Ann Brown,Firefighter,Port Antonio,yes,sick,2026-03-05,2026-03-06,2,yes,");
   assert.equal(lines[2], 'JFB14027,Kerry-Ann Brown,Firefighter,Port Antonio,yes,departmental,2026-08-03,2026-08-07,5,,"Said ""yes"", by phone"');
+  // A note that looks like a formula stays text in Excel or Sheets.
+  const risky = L.leaveCsv([{ emp_no: "JFB14027", full_name: "K B", rank: "", station: "", active: true,
+    entries: [{ kind: "sick", start_date: "2026-03-05", end_date: "2026-03-05", days: 1, certified: false, note: "=HYPERLINK(\"x\")" }] }]);
+  assert.equal(risky.trim().split("\r\n")[1], 'JFB14027,K B,,,yes,sick,2026-03-05,2026-03-05,1,,"\'=HYPERLINK(""x"")"');
 });
 
 console.log(`✓ ${n} groups passed`);

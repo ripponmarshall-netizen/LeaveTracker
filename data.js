@@ -12,12 +12,14 @@ export const DEMO_PASSWORD = "demo";
 
 /* ---------------------------------------------------------------- errors */
 export class AppError extends Error {}
+const OFFLINE = "Couldn't reach the server. Check your connection and try again.";
 function friendly(err) {
   if (err instanceof AppError) return err;
   const msg = String(err?.message || err || "");
-  if (err instanceof TypeError || /failed to fetch|networkerror|load failed|network request failed/i.test(msg))
-    return new AppError("Couldn't reach the server. Check your connection and try again.");
-  return new AppError(msg || "Something went wrong. Try again.");
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) return new AppError(OFFLINE);
+  // Anything else is a fault in the app, not something to show as it is.
+  console.error(err);
+  return new AppError("Something went wrong. Try again.");
 }
 
 /* Shape every member the same way, wherever it came from. */
@@ -80,6 +82,7 @@ const fullRecord = (m) => ({
 /* Every call goes to the API function. The officer's sign-in token (12 hours)
    is kept in this browser and sent as a bearer token: no cookies. */
 const TOKEN_KEY = "lt:officer";
+const TIMEOUT_MS = 30_000;
 const listeners = new Set();
 function readToken() {
   try {
@@ -104,8 +107,19 @@ async function call(method, path, body, { officer = true } = {}) {
     }
     headers.authorization = `Bearer ${t.token}`;
   }
-  const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  const data = await res.json().catch(() => ({}));
+  // A stalled connection gives up rather than spinning for ever. The
+  // database sleeps when idle, so the first call can take a few seconds.
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  let res, data;
+  try {
+    res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+    data = await res.json().catch(() => ({}));
+  } catch {
+    throw new AppError(ctl.signal.aborted ? "The server took too long to answer. Try again." : OFFLINE);
+  } finally {
+    clearTimeout(timer);
+  }
   if (res.status === 401 && officer) setToken(null);
   if (!res.ok) throw new AppError(data.error || `Something went wrong (${res.status}). Try again.`);
   return data;

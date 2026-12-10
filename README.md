@@ -1,11 +1,11 @@
-# Leave Tracker · Portland Division, JFB
+# Portland Division Leave Tracker
 
-A small web app for tracking **sick** and **departmental leave** in the Portland Division of the Jamaica Fire Brigade. It works on a phone and on a computer.
+A small web app for tracking **sick** and **departmental leave** in the Portland Division. It works on a phone and on a computer.
 
 - **Members** type their employment number (JFB and the digits after it) and see their own record: days allowed, taken and left for each kind of leave, every spell of leave with its dates, and **the date and time the record was last updated**. On a shared computer the number isn't remembered unless they switch **Remember my number** on.
 - **The leave officer** (one account) signs in to add members, set each year's allowances and record leave. Every change moves the "updated" date the member sees.
 
-The look is quiet and monochrome, in dark and light themes: neutral surfaces with hairline edges, and ink-coloured buttons for the one thing to do on each screen. Colour is kept for meaning only: red for sick leave, blue for departmental, amber for over or out of date, green for up to date. The spring animations and pull-down sheets come from the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator). There's no build step: the files in this repo are the site.
+The look is quiet and monochrome, in dark and light themes: neutral surfaces with hairline edges, and ink-coloured buttons for the one thing to do on each screen. There's no logo or crest; the mark is a plain calendar. Colour is kept for meaning only: red for sick leave, blue for departmental, amber for over or out of date, green for up to date. The spring animations and pull-down sheets come from the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator). There's no build step: the files in this repo are the site.
 
 ---
 
@@ -30,7 +30,7 @@ It runs on **Neon** (Postgres), free plan: the project `flat-hall-77771182`, bra
 4. **Deploy.** Every push to `main` runs the tests, then (with that secret) deploys the API. Actions → the latest **CI** run → **deploy-api** → its summary shows the **API address**, like `https://br-soft-cloud-bet06gzh-api.compute….neon.tech`. To run it again without a change: Actions → CI → Re-run all jobs.
 5. **Point the site at it.** Open `config.js` → pencil icon → put that address in `api: ""` → commit. That's not a secret. Never put a database connection string (anything starting `postgres://`) in this repo; the tests fail if one appears.
 6. **Publish the site.** Repo → Settings → Pages → Deploy from a branch → `main`, `/ (root)` → Save. It appears at `https://ripponmarshall-netizen.github.io/LeaveTracker/` after a minute or two.
-7. **Add to Home Screen** on an iPhone (Share → Add to Home Screen) for an app icon with the Brigade crest.
+7. **Add to Home Screen** on an iPhone (Share → Add to Home Screen) for the app icon: a calendar with a red (sick) and a blue (departmental) dot.
 
 **Changing the officer's password** (or after a lost phone): SQL Editor →
 `update officers set pass_hash = crypt('new long password', gen_salt('bf', 12)) where email = 'officer@example.com';`
@@ -107,7 +107,7 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 | `index.html` | The page: applies the saved theme before first paint, loads `config.js` and `app.js` |
 | `config.js` | **The only file to edit:** the API address, who members should contact, number-pad setting |
 | `app.js` | The screens: lookup, a member's record, and the leave officer's area (members, rank allowances, leave, import, download) |
-| `ui.js` | Shared pieces ported from the Night Shift Calculator: cards, segmented control, counting numbers, dialogs, pull-down sheets, toasts |
+| `ui.js` | Shared pieces ported from the Night Shift Calculator: cards, segmented control, counting numbers, dialogs, pull-down sheets, toasts, icons and the app's mark |
 | `data.js` | Talks to the API, or runs the on-device demo when `config.js` is empty |
 | `logic.js` | The ranks, dates, day counts, balances, allowances by rank, CSV and wording (no screen, no network) |
 | `styles.css` | Theme tokens (dark and light), spring easings and all styles |
@@ -116,7 +116,7 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 | `neon/test/` | Checks of the API, and of the app in a browser, against a local Postgres (tests only) |
 | `neon.ts`, `package.json` | What gets deployed to Neon, and the API's packages (not used by the site itself) |
 | `vendor/` | Preact + htm (rendering without a build step, MIT), kept in the repo so the site doesn't depend on a CDN |
-| `assets/` | The JFB logo and crest |
+| `icon-*.png`, `apple-touch-icon.png`, `favicon.png` | The app icon: the calendar mark on a dark tile |
 
 ## Tests
 
@@ -130,4 +130,4 @@ Then, on `main` only, **deploy-api** puts the API live (see setup step 4).
 
 ---
 
-Built for the Portland Division by L/Cpl. R. Marshall · Workflow Coaching and Optimisation. The Jamaica Fire Brigade name, crest and logo belong to the Brigade.
+Built for the Portland Division by L/Cpl. R. Marshall · Workflow Coaching and Optimisation.
