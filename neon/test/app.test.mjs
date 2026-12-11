@@ -22,7 +22,7 @@ const SITE = 8769, API = 8770;
 // Start from nothing but the officer.
 const db = new pg.Client({ connectionString: url });
 await db.connect();
-await db.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret cascade");
+await db.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log cascade");
 await db.query(fs.readFileSync(path.join(root, "neon/schema.sql"), "utf8"));
 await db.query("insert into officers (email, pass_hash) values ('officer@example.com', crypt('secret123', gen_salt('bf', 4)))");
 const { default: app } = await import("../api.mjs");
@@ -143,7 +143,17 @@ try {
     // For the promotion check below: a Sgt. allowance.
     await api.saveRankAllowances({ ...raised, sgt: { sick_days: 12, dept_days: 24 } });
 
+    // The change log: everything above, by whom, newest first.
+    const log = (await api.getLog()).entries;
+    ok(log.length > 15 && log.every((e) => e.officer === "officer@example.com" && e.at), "change log: every change, with who and when");
+    ok(log[0].action === "rank-allowances" && /^Rank allowances: Sgt\. S – · D – → S 12 · D 24$/.test(log[0].summary), "change log: newest first, in plain words");
+    ok(log.some((e) => /^Deleted Kerry-Ann Brown \(JFB14027\) and all their leave \(1 entry\)$/.test(e.summary)), "change log: a deleted member's changes stay in the log");
+    ok(log.some((e) => /^Added Kerry-Ann Brown \(JFB14027\), F\/Fr\., Port Antonio by import, with 2 allowances and 1 leave entry$/.test(e.summary)), "change log: a restore from backup says what came back");
+    const andre = (await api.getLog({ member: "JFB09116" })).entries.map((e) => e.summary);
+    ok(andre.length === 2 && /number JFB09115 → JFB09116/.test(andre[0]) && /^Added Andre Clarke \(JFB09115\), Sgt\. by import$/.test(andre[1]), "change log: one member's history follows them to a new number");
+
     await api.signOut();
+    await fails(api.getLog(), /Sign in again/, "public: change log refused");
     ok((await api.getUser()) === null, "signed out");
     const rec = await api.lookup(" jfb 14027 ");
     ok(rec?.full_name === "Kerry-Ann Brown" && rec.entries.length === 1 && rec.updated_at, "public: look up an active member");
@@ -237,6 +247,18 @@ try {
   const [kab] = await q("select rank from members where emp_no = 'JFB14027'");
   if (kab.rank !== "Sgt." || (await days("JFB14027")) !== "12/24") throw new Error("UI promotion saved: " + kab.rank + " " + (await days("JFB14027")));
   console.log("✓ UI: a promotion offers the new rank's allowance, and saves it");
+  // Their History tab: what was just done, by whom.
+  await sheet.getByRole("radio", { name: "History" }).click();
+  const hist = sheet.locator(".lt-log");
+  await hist.first().waitFor();
+  const h0 = (await hist.first().textContent()).replace(/\s+/g, " ");
+  const h1 = (await hist.nth(1).textContent()).replace(/\s+/g, " ");
+  if (!h0.includes(`Allowance for ${cy}`) || !h0.includes("→ S 12 · D 24") || !h0.includes("officer@example.com")) throw new Error("UI history, newest: " + h0);
+  if (!h1.includes("Changed details: rank F/Fr. → Sgt.")) throw new Error("UI history, the promotion: " + h1);
+  if (await sheet.getByRole("radio", { name: String(cy) }).count()) throw new Error("UI history: the year toggle is showing");
+  await pg2.waitForTimeout(600);
+  if (out) await pg2.screenshot({ path: `${out}/E3b-history.png` });
+  console.log("✓ UI: a member's History tab shows what changed, who did it and when");
   await sheet.getByRole("button", { name: "Close" }).first().click();
   await sheet.waitFor({ state: "detached" });
 
@@ -257,6 +279,36 @@ try {
   if (got.join() !== "12/26,12/26,12/26") throw new Error("UI rank allowances saved: " + got);
   console.log("✓ UI: changing a rank allowance moves those on it, and gives it out for the year");
   await dlg.getByRole("button", { name: "Close" }).click(); await dlg.waitFor({ state: "detached" });
+
+  // UI: the whole change log, with whose record each change was to.
+  await pg2.getByRole("button", { name: "Change log", exact: true }).click();
+  const cl = pg2.locator("[aria-modal=true]");
+  await cl.locator(".lt-log").first().waitFor();
+  const logText = (await cl.locator(".lt-loglist").textContent()).replace(/\s+/g, " ");
+  for (const want of ["Rank allowances: Sgt. S 12 · D 24 → S 12 · D 26", "Kerry-Ann Brown JFB14027 · officer@example.com", "Andre Clarke JFB09116 · officer@example.com"])
+    if (!logText.includes(want)) throw new Error(`UI change log: no “${want}” in ${logText.slice(0, 600)}`);
+  await pg2.waitForTimeout(600);
+  if (out) await pg2.screenshot({ path: `${out}/E4b-change-log.png` });
+  console.log("✓ UI: the change log lists every change, whose and by whom");
+  await cl.getByRole("button", { name: "Close" }).first().click(); await cl.waitFor({ state: "detached" });
+
+  // UI: one month's leave as a spreadsheet.
+  await pg2.getByRole("button", { name: "Download", exact: true }).click();
+  const dl = pg2.locator("[aria-modal=true]");
+  await dl.getByLabel("Year").selectOption("2026");
+  await dl.getByLabel("Month").selectOption("March");
+  const none = dl.getByRole("button", { name: "No leave in March 2026" });
+  if (!(await none.isDisabled())) throw new Error("UI download: a month with no leave can be downloaded");
+  await dl.getByLabel("Month").selectOption("August");
+  await dl.getByText("1 spell of leave.").waitFor();
+  if (out) { await pg2.waitForTimeout(400); await pg2.screenshot({ path: `${out}/E4c-download-month.png` }); }
+  const [file] = await Promise.all([pg2.waitForEvent("download"), dl.getByRole("button", { name: "Leave for August 2026" }).click()]);
+  const csv = fs.readFileSync(await file.path(), "utf8").trim().split("\r\n");
+  if (file.suggestedFilename() !== "leave-2026-08.csv" || csv.length !== 2 || !csv[1].startsWith("JFB14027,Kerry-Ann Brown,Sgt.,") || !csv[1].includes(",departmental,2026-08-03,2026-08-07,5,"))
+    throw new Error("UI download month: " + file.suggestedFilename() + "\n" + csv.join("\n"));
+  await pg2.getByText("Leave for August 2026 downloaded").waitFor();
+  console.log("✓ UI: one month's leave downloads as a spreadsheet");
+  await dl.getByRole("button", { name: "Close" }).first().click(); await dl.waitFor({ state: "detached" });
 
   // On a computer: the officer's list is a table that sorts, and a member opens in a side panel.
   const desk = await (await b.newContext({ viewport: { width: 1366, height: 800 }, colorScheme: "light" })).newPage();

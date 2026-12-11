@@ -70,7 +70,13 @@ The same site works in any desktop browser; nothing to install.
 
 ### Backups
 
-Leave officer → **Download** → **Backup of everything** saves one file with every member, allowance and leave entry, and the rank allowances. Do it monthly and keep it in Files or iCloud Drive. To restore, choose that file under **Import members**: anyone missing is put back with their leave, and the rank allowances too if none are set. **All leave as a spreadsheet** gives one row per spell of leave for Numbers, Excel or Google Sheets. Both include sick leave, so keep them as carefully as the paper records.
+Leave officer → **Download** → **Backup of everything** saves one file with every member, allowance and leave entry, and the rank allowances. Do it monthly and keep it in Files or iCloud Drive. To restore, choose that file under **Import members**: anyone missing is put back with their leave, and the rank allowances too if none are set. **All leave as a spreadsheet** gives one row per spell of leave for Numbers, Excel or Google Sheets. Under **One month's leave**, pick a month and year for just the leave that starts in that month (a spell that runs on into the next month counts in full in the month it starts, as with years), for the monthly report. All of these include sick leave, so keep them as carefully as the paper records.
+
+### Change log
+
+Every change the leave officer makes is recorded: what changed, whose record, which officer (by sign-in email) and when. Leave officer → **Change log** shows them all, newest first; a member's own changes are under **History** in their record. A member's history follows them to a new number, and changes to someone who is later deleted stay in the full log. Changes are kept from v2.4 on; nothing before that was recorded. The log is written in the same step as the change, so a change can't be saved without it. Nobody can edit or clear it from the app.
+
+On the live database the API adds the change-log table itself the first time the leave officer signs in after v2.4 (it's also in [`neon/schema.sql`](neon/schema.sql)). If the leave officer's area ever says the change log couldn't be set up, run `neon/schema.sql` in the Neon SQL Editor.
 
 ### Upgrading from v1 (vacation leave removed)
 
@@ -106,10 +112,10 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 | --- | --- |
 | `index.html` | The page: applies the saved theme before first paint, loads `config.js` and `app.js` |
 | `config.js` | **The only file to edit:** the API address, who members should contact, number-pad setting |
-| `app.js` | The screens: lookup, a member's record, and the leave officer's area (members, rank allowances, leave, import, download) |
+| `app.js` | The screens: lookup, a member's record, and the leave officer's area (members, rank allowances, leave, import, download, change log) |
 | `ui.js` | Shared pieces ported from the Night Shift Calculator: cards, segmented control, counting numbers, dialogs, pull-down sheets, toasts, icons and the app's mark |
 | `data.js` | Talks to the API, or runs the on-device demo when `config.js` is empty |
-| `logic.js` | The ranks, dates, day counts, balances, allowances by rank, CSV and wording (no screen, no network) |
+| `logic.js` | The ranks, dates, day counts, balances, allowances by rank, CSV and wording, including the change log's (no screen, no network) |
 | `styles.css` | Theme tokens (dark and light), spring easings and all styles |
 | `neon/schema.sql` | The database tables. Run in Neon's SQL Editor |
 | `neon/api.mjs` | The API: lookups, the officer's sign-in, and every change. Deployed to Neon by GitHub Actions |
@@ -124,8 +130,8 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 GitHub Actions runs these on every push (`.github/workflows/ci.yml`):
 
 - `node logic.test.js`: employment numbers, day counts, year rules, balances for both kinds, ranks, allowances by rank (giving out a year, changes following), CSV import, backups, Jamaica-time dates, wording.
-- `neon/test/api.test.mjs`: the API against Postgres with `neon/schema.sql`. Sign-in, forged and expired tokens, the public seeing one active member and nothing else, numbers, renumbering, rank allowances saved all together or not at all, import all or nothing, a new password signing out everywhere, the sign-in lockout.
-- `neon/test/app.test.mjs`: the app's own `data.js` and screens in Chromium against that API. Signing in, adding, renumbering, rank allowances, a promotion, leave, import, backup and restore, as the officer and the public, on a phone-sized and a computer-sized screen.
+- `neon/test/api.test.mjs`: the API against Postgres with `neon/schema.sql`. Sign-in, forged and expired tokens, the public seeing one active member and nothing else, numbers, renumbering, rank allowances saved all together or not at all, import all or nothing, the change log (who, whose, what, when; following a new number; nothing logged when nothing changed or a change is refused; adding the table to an older database), a new password signing out everywhere, the sign-in lockout.
+- `neon/test/app.test.mjs`: the app's own `data.js` and screens in Chromium against that API. Signing in, adding, renumbering, rank allowances, a promotion, leave, import, backup and restore, the change log and a member's history, one month's leave as a spreadsheet, as the officer and the public, on a phone-sized and a computer-sized screen.
 
 Then, on `main` only, **deploy-api** puts the API live (see setup step 4).
 

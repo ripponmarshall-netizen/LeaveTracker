@@ -386,4 +386,56 @@ t("leave as a spreadsheet", () => {
   assert.equal(risky.trim().split("\r\n")[1], 'JFB14027,K B,,,yes,sick,2026-03-05,2026-03-05,1,,"\'=HYPERLINK(""x"")"');
 });
 
+t("one month's leave", () => {
+  const ms = [
+    { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "F/Fr.", station: "", active: true,
+      entries: [
+        { kind: "sick", start_date: "2026-11-28", end_date: "2026-12-02", days: 5, certified: false, note: "" }, // starts in November
+        { kind: "departmental", start_date: "2026-12-07", end_date: "2026-12-09", days: 3, certified: false, note: "" },
+      ] },
+    { emp_no: "JFB18007", full_name: "Andre Clarke", rank: "Sgt.", station: "", active: true,
+      entries: [{ kind: "sick", start_date: "2026-12-31", end_date: "2027-01-02", days: 3, certified: true, note: "" }] },
+  ];
+  const lines = L.leaveCsv(ms, "2026-12").trim().split("\r\n");
+  assert.deepEqual(lines.slice(1).map((l) => l.split(",").slice(0, 7).join()), [
+    "JFB18007,Andre Clarke,Sgt.,,yes,sick,2026-12-31", // counts in December, the month it starts
+    "JFB14027,Kerry-Ann Brown,F/Fr.,,yes,departmental,2026-12-07",
+  ]);
+  assert.equal(L.leaveCsv(ms, "2026-11").trim().split("\r\n").length, 2);
+  assert.equal(L.leaveCsv(ms).trim().split("\r\n").length, 4, "no month: everything");
+  assert.equal(L.countInMonth(ms, "2026-12"), 2);
+  assert.equal(L.countInMonth(ms, "2027-01"), 0);
+});
+
+t("change log wording", () => {
+  const e = { kind: "sick", start_date: "2026-03-05", end_date: "2026-03-07", days: 3, certified: true, note: null };
+  assert.equal(L.logText.leaveAdded(e), "Added sick leave, 5–7 Mar 2026 (3 days, medical cert.)");
+  assert.equal(L.logText.leaveAdded({ ...e, kind: "departmental", note: "Approved" }), "Added departmental leave, 5–7 Mar 2026 (3 days), note “Approved”");
+  assert.equal(L.logText.leaveChanged(e, { ...e, days: 2.5 }),
+    "Changed sick leave, 5–7 Mar 2026 (3 days, medical cert.) → sick leave, 5–7 Mar 2026 (2.5 days, medical cert.)");
+  assert.equal(L.logText.leaveChanged(e, { ...e, note: "Back early" }), "Changed the note on sick leave, 5–7 Mar 2026 (3 days, medical cert.): “Back early”");
+  assert.equal(L.logText.leaveChanged({ ...e, note: "x" }, { ...e, note: "" }), "Changed the note on sick leave, 5–7 Mar 2026 (3 days, medical cert.): removed");
+  assert.equal(L.logText.leaveChanged(e, { ...e, note: "" }), "", "nothing changed: nothing to log");
+  assert.equal(L.logText.leaveDeleted(e), "Deleted sick leave, 5–7 Mar 2026 (3 days, medical cert.)");
+  assert.equal(L.logText.allowance(2026, null, { sick_days: 10, dept_days: 20 }), "Allowance for 2026 set: S 10 · D 20");
+  assert.equal(L.logText.allowance(2026, { sick_days: 10, dept_days: null }, { sick_days: 10, dept_days: 24 }, " (given out by rank)"),
+    "Allowance for 2026: S 10 · D – → S 10 · D 24 (given out by rank)");
+  assert.equal(L.logText.allowance(2026, { sick_days: 10, dept_days: 20 }, { sick_days: 10, dept_days: 20 }), "");
+  assert.equal(L.logText.memberAdded({ full_name: "Kerry-Ann Brown", emp_no: "JFB14027", rank: "firefighter", station: "Port Antonio" }),
+    "Added Kerry-Ann Brown (JFB14027), F/Fr., Port Antonio");
+  const dc = { full_name: "Damion Campbell", emp_no: "JFB18007", rank: "", station: "" };
+  assert.equal(L.logText.memberImported(dc), "Added Damion Campbell (JFB18007) by import");
+  assert.equal(L.logText.memberImported(dc, 2, 1), "Added Damion Campbell (JFB18007) by import, with 2 allowances and 1 leave entry");
+  assert.equal(L.logText.memberImported(dc, 0, 3), "Added Damion Campbell (JFB18007) by import, with 3 leave entries");
+  assert.equal(L.logText.memberChanged(
+    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Sgt.", station: null, active: true },
+    { emp_no: "JFB09116", full_name: "Andre Clarke", rank: "D/O.", station: "Buff Bay", active: false }),
+    "Changed details: number JFB09115 → JFB09116; rank Sgt. → D/O.; station – → Buff Bay; made inactive");
+  assert.equal(L.logText.memberChanged({ emp_no: "JFB1", full_name: "A", rank: "", station: "", active: true },
+    { emp_no: "JFB1", full_name: "A", rank: null, station: null, active: true }), "");
+  assert.equal(L.logText.memberDeleted({ full_name: "A B", emp_no: "JFB14027" }, 1), "Deleted A B (JFB14027) and all their leave (1 entry)");
+  assert.equal(L.logText.rankTable({ sgt: { sick_days: 12, dept_days: 24 } }, { sgt: { sick_days: 12, dept_days: 26 }, cpl: { sick_days: 10, dept_days: 20 } }),
+    "Rank allowances: Cpl. S – · D – → S 10 · D 20; Sgt. S 12 · D 24 → S 12 · D 26");
+});
+
 console.log(`✓ ${n} groups passed`);

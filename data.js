@@ -3,7 +3,7 @@
    Tracker API, a Neon Function next to the Postgres database (neon/api.mjs).
    Without it the app runs a demo on this device only (made-up members, kept
    in localStorage), so it can be tried before Neon is set up. */
-import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear } from "./logic.js";
+import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear, logText } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
 const API = String(cfg.api || "").replace(/\/+$/, "");
@@ -201,6 +201,14 @@ const neonBackend = {
     }));
     return (await call("POST", "/officer/import", { members })).added;
   },
+  /* The change log, newest first: { entries, more }. `member` (a number)
+     for one member's history; `before` (an entry id) for the next page. */
+  async getLog({ member, before } = {}) {
+    const q = new URLSearchParams();
+    if (member) q.set("member", member);
+    if (before) q.set("before", before);
+    return call("GET", `/officer/log${q.size ? `?${q}` : ""}`);
+  },
 };
 
 /* The stored rank table, keeping only ranks still on the list. */
@@ -219,6 +227,7 @@ const DEMO_RANKS_KEY = "lt:demo:v4:ranks";
   } catch {}
 });
 const SESSION_KEY = "lt:demo:session";
+const DEMO_LOG_KEY = "lt:demo:v4:log";
 const wait = (ms = 350) => new Promise((r) => setTimeout(r, ms));
 const uid = newId;
 
@@ -265,11 +274,33 @@ const DEMO_RANKS = {
 function load() {
   try {
     const v = JSON.parse(localStorage.getItem(DEMO_KEY));
-    if (Array.isArray(v)) return v;
+    if (Array.isArray(v)) {
+      // Each member's fixed id, for their history (demo data from before v2.4 has none).
+      if (v.some((m) => !m.uid)) {
+        v.forEach((m) => (m.uid ||= uid()));
+        save(v);
+      }
+      return v;
+    }
   } catch {}
-  const s = seed();
+  const s = seed().map((m) => ({ uid: uid(), ...m }));
   localStorage.setItem(DEMO_KEY, JSON.stringify(s));
   return s;
+}
+/* The demo's change log, in the same words as the API's. */
+function demoLog(m, action, summary) {
+  if (!summary) return;
+  let log = [];
+  try {
+    log = JSON.parse(localStorage.getItem(DEMO_LOG_KEY)) || [];
+  } catch {}
+  let officer = "demo";
+  try {
+    officer = JSON.parse(sessionStorage.getItem(SESSION_KEY))?.email || officer;
+  } catch {}
+  const id = (log[log.length - 1]?.id || 0) + 1;
+  log.push({ id, at: new Date().toISOString(), officer, member_uid: m?.uid ?? null, emp_no: m?.emp_no ?? null, member_name: m?.full_name ?? null, action, summary });
+  localStorage.setItem(DEMO_LOG_KEY, JSON.stringify(log.slice(-500)));
 }
 function save(list) {
   localStorage.setItem(DEMO_KEY, JSON.stringify(list));
@@ -330,19 +361,24 @@ const demoBackend = {
     if (original) {
       const m = list.find((x) => x.emp_no === original);
       if (!m) throw new AppError("That member no longer exists.");
+      const before = { ...m };
       Object.assign(m, fields);
       touch(m);
+      demoLog(m, "member.edit", logText.memberChanged(before, m));
     } else {
-      const m = { ...fields, entitlements: [], entries: [] };
+      const m = { uid: uid(), ...fields, entitlements: [], entries: [] };
       touch(m);
       list.push(m);
+      demoLog(m, "member.add", logText.memberAdded(m));
     }
     save(list);
     return emp_no;
   },
   async deleteMember(empNo) {
     await wait(250);
-    save(load().filter((x) => x.emp_no !== empNo));
+    const list = load(), m = list.find((x) => x.emp_no === empNo);
+    if (m) demoLog(m, "member.delete", logText.memberDeleted(m, m.entries.filter((e) => KINDS[e.kind]).length));
+    save(list.filter((x) => x.emp_no !== empNo));
   },
   async saveAllowance(empNo, year, days) {
     await wait(250);
@@ -351,18 +387,20 @@ const demoBackend = {
     if (!m) throw new AppError("That member no longer exists. Reload the list.");
     const vals = allowanceCols(days);
     const ent = m.entitlements.find((e) => +e.year === +year);
+    demoLog(m, "allowance", logText.allowance(+year, ent, vals));
     if (ent) Object.assign(ent, vals);
     else m.entitlements.push({ year, ...vals });
     touch(m);
     save(list);
   },
-  async bulkAllowance(rows) {
+  async bulkAllowance(rows, why = " (given out by rank)") {
     await wait(400);
     const list = load();
     for (const { emp_no, year, ...vals } of rows) {
       const m = list.find((x) => x.emp_no === emp_no);
       if (!m) continue;
       const ent = m.entitlements.find((e) => +e.year === +year);
+      demoLog(m, "allowance", logText.allowance(+year, ent, allowanceCols(vals), why));
       if (ent) Object.assign(ent, vals);
       else m.entitlements.push({ year, ...vals });
       touch(m);
@@ -376,6 +414,8 @@ const demoBackend = {
     if (!m) throw new AppError("That member no longer exists. Reload the list.");
     const row = entryRow(e);
     const old = e.id && m.entries.find((x) => x.id === e.id);
+    if (old) demoLog(m, "leave.edit", logText.leaveChanged(old, row));
+    else demoLog(m, "leave.add", logText.leaveAdded(row));
     if (old) Object.assign(old, row);
     else m.entries.push({ id: uid(), ...row });
     touch(m);
@@ -386,6 +426,8 @@ const demoBackend = {
     const list = load();
     const m = list.find((x) => x.emp_no === empNo);
     if (m) {
+      const gone = m.entries.find((e) => e.id === id);
+      if (gone) demoLog(m, "leave.delete", logText.leaveDeleted(gone));
       m.entries = m.entries.filter((e) => e.id !== id);
       touch(m);
       save(list);
@@ -397,9 +439,10 @@ const demoBackend = {
     const taken = rows.find((r) => list.some((x) => x.emp_no === r.emp_no));
     if (taken) throw new AppError(`${taken.emp_no} is already in use. Reload the list and import again.`);
     for (const r of rows) {
-      const m = shape(fullRecord(r));
+      const m = { uid: uid(), ...shape(fullRecord(r)) };
       touch(m);
       list.push(m);
+      demoLog(m, "member.import", logText.memberImported(m, r.entitlements?.length, r.entries?.length));
     }
     save(list);
     return rows.length;
@@ -413,13 +456,29 @@ const demoBackend = {
   },
   async saveRankAllowances(table, rows = []) {
     await wait(300);
+    demoLog(null, "rank-allowances", logText.rankTable(await demoBackend.getRankAllowances(), table));
     localStorage.setItem(DEMO_RANKS_KEY, JSON.stringify(table));
-    if (rows.length) await demoBackend.bulkAllowance(rows);
+    if (rows.length) await demoBackend.bulkAllowance(rows, " (rank allowance changed)");
+  },
+  async getLog({ member, before } = {}) {
+    await wait(200);
+    let log = [];
+    try {
+      log = JSON.parse(localStorage.getItem(DEMO_LOG_KEY)) || [];
+    } catch {}
+    if (member) {
+      const m = load().find((x) => x.emp_no === member);
+      log = m ? log.filter((x) => x.member_uid === m.uid) : [];
+    }
+    if (before) log = log.filter((x) => x.id < +before);
+    const page = log.slice(-50).reverse();
+    return { entries: page, more: log.length > 50 };
   },
   /* Demo only: put the made-up members back. */
   async reset() {
     localStorage.removeItem(DEMO_KEY);
     localStorage.removeItem(DEMO_RANKS_KEY);
+    localStorage.removeItem(DEMO_LOG_KEY);
   },
 };
 
