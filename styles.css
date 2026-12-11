@@ -637,6 +637,40 @@ input[type="date"].lt-input::-webkit-date-and-time-value {
   text-align: left;
   min-height: 22px;
 }
+/* The officer's password, with a button at its end to show what was typed. */
+.lt-pass {
+  position: relative;
+}
+.lt-pass .lt-input {
+  padding-right: 50px;
+}
+/* Edge's own eye would sit beside ours. */
+.lt-pass .lt-input::-ms-reveal {
+  display: none;
+}
+.lt-pass-btn {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  right: 1px;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+.lt-pass-btn[aria-pressed="true"] {
+  color: var(--ink);
+}
+@media (hover: hover) {
+  .lt-pass-btn:hover {
+    color: var(--ink);
+  }
+}
 .lt-row2 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

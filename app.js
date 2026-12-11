@@ -10,14 +10,14 @@ import {
   Card, SectionHead, SegToggle, AnimatedNumber, Collapse, Ring, AnimatedRow, Modal, ModalHead,
   Field, Switch, Spinner, showToast, ToastHost, askConfirm, ConfirmHost, cx,
   LockIcon, XIcon, SearchIcon, PlusIcon, ArrowLeftIcon, LogoutIcon, RefreshIcon, CalendarIcon,
-  CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon, MarkIcon,
+  CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon, MarkIcon, EyeIcon, EyeOffIcon,
 } from "./ui.js";
 import * as L from "./logic.js";
 import { api, DEMO, DEMO_PASSWORD } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.3";
+const VERSION = "2.4";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -658,10 +658,29 @@ function SignIn() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The password is hidden until the officer asks to see it.
+  const [show, setShow] = useState(false);
   const emailRef = useRef(null);
+  const passRef = useRef(null);
+  const wasTyping = useRef(false);
   useEffect(() => {
     if (finePointer()) emailRef.current?.focus({ preventScroll: true });
   }, []);
+  const toggleShow = () => {
+    setShow((s) => !s);
+    // Tapped while typing: stay in the box, so the keyboard stays up, with
+    // the caret at the end (changing the box's type can move it).
+    const el = passRef.current;
+    if (!wasTyping.current || !el) return;
+    wasTyping.current = false;
+    el.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      const n = el.value.length;
+      try {
+        el.setSelectionRange(n, n);
+      } catch {}
+    });
+  };
   const submit = async (e) => {
     e.preventDefault();
     if (!email.trim() || !password) return setError("Enter your email and password.");
@@ -685,9 +704,21 @@ function SignIn() {
         <${Field} label="Email">
           <input ref=${emailRef} class="lt-input" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.currentTarget.value)} />
         <//>
-        <${Field} label="Password">
-          <input class="lt-input" type="password" autocomplete="current-password" value=${password} onInput=${(e) => setPassword(e.currentTarget.value)} />
-        <//>
+        <div class="lt-field">
+          <label class="label" for="lt-password">Password</label>
+          <div class="lt-pass">
+            <input ref=${passRef} id="lt-password" class="lt-input" type=${show ? "text" : "password"} autocomplete="current-password"
+              autocapitalize="off" autocorrect="off" spellcheck=${false} value=${password} onInput=${(e) => setPassword(e.currentTarget.value)} />
+            <button type="button" class="lt-pass-btn" aria-label="Show password" aria-pressed=${show ? "true" : "false"} aria-controls="lt-password"
+              title=${show ? "Hide password" : "Show password"}
+              onPointerDown=${(e) => {
+                // Keep the focus (and the phone's keyboard) in the password box.
+                wasTyping.current = document.activeElement === passRef.current;
+                e.preventDefault();
+              }}
+              onClick=${toggleShow}>${show ? html`<${EyeOffIcon} />` : html`<${EyeIcon} />`}</button>
+          </div>
+        </div>
         ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
         <button type="submit" class="lt-btn is-accent is-lg is-block" disabled=${busy}>${busy ? html`<${Spinner} /> Signing in…` : "Sign in"}</button>
       </form>

@@ -192,7 +192,17 @@ try {
   if (await pg2.locator(".lt-balance").count() !== 0) throw new Error("UI: back did not return to the lookup");
   console.log("✓ UI: back from a record returns to the lookup, never out of the site");
   await pg2.goto(`http://localhost:${SITE}/#admin`);
-  await pg2.fill("input[type=email]", "officer@example.com"); await pg2.fill("input[type=password]", "secret123");
+  await pg2.fill("input[type=email]", "officer@example.com");
+  // Show password: hidden by default; a tap shows it without leaving the box, another hides it.
+  const pass = pg2.getByLabel("Password", { exact: true }), eye = pg2.getByRole("button", { name: "Show password" });
+  await pass.fill("secret123");
+  if ((await pass.getAttribute("type")) !== "password" || (await eye.getAttribute("aria-pressed")) !== "false") throw new Error("UI: password isn't hidden at first");
+  await eye.tap();
+  if ((await pass.getAttribute("type")) !== "text" || (await pass.inputValue()) !== "secret123") throw new Error("UI: Show password didn't show it");
+  if (!(await pass.evaluate((el) => document.activeElement === el))) throw new Error("UI: Show password took the focus out of the box");
+  await eye.tap();
+  if ((await pass.getAttribute("type")) !== "password" || (await eye.getAttribute("aria-pressed")) !== "false") throw new Error("UI: a second tap didn't hide it");
+  console.log("✓ UI: the password stays hidden until Show password, and hides again");
   await pg2.click("button[type=submit]"); await pg2.waitForSelector(".lt-member"); await pg2.waitForTimeout(800);
   const names = await pg2.$$eval(".lt-member-name", (els) => els.map((e) => e.textContent));
   if (names.join() !== "Andre Clarke,Damion Campbell,Kerry-Ann Brown") throw new Error("UI admin list: " + names);
