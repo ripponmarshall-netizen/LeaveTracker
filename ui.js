@@ -461,6 +461,10 @@ export const CalendarIcon = ({ size = 18 }) =>
 export const MarkIcon = ({ size = 18 }) =>
   svg(size, html`<rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" />
     <circle cx="9" cy="15.25" r="1.85" fill="var(--sick)" stroke="none" /><circle cx="15" cy="15.25" r="1.85" fill="var(--dept)" stroke="none" />`);
+export const EyeIcon = ({ size = 18 }) =>
+  svg(size, html`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" />`);
+export const EyeOffIcon = ({ size = 18 }) =>
+  svg(size, html`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /><path d="M4 4l16 16" />`);
 export const ClockIcon = ({ size = 18 }) => svg(size, html`<circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" />`);
 export const ShieldIcon = ({ size = 18 }) =>
   svg(size, html`<path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.3-7.5 9.5-4.3-1.2-7.5-5-7.5-9.5V6z" /><path d="M9 12l2 2 4-4" />`);
