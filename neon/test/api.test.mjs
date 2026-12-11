@@ -9,9 +9,11 @@ const url = process.env.DATABASE_URL;
 if (!url || /neon\.tech/.test(url)) throw new Error("Set DATABASE_URL to a throwaway local Postgres.");
 const admin = new pg.Client({ connectionString: url });
 await admin.connect();
-await admin.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret cascade");
+await admin.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log cascade");
 await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
 await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8")); // runs twice safely
+// As a database from before v2.4: no change log, no fixed member ids. The API adds them itself.
+await admin.query("drop table change_log; alter table members drop column uid");
 await admin.query("insert into officers (email, pass_hash) values ('officer@example.com', crypt('secret123', gen_salt('bf', 4)))");
 
 const { default: app } = await import("../api.mjs");
@@ -179,6 +181,67 @@ await t("delete leave, delete a member", async () => {
   assert.equal((await admin.query("select count(*)::int n from entitlements where emp_no = 'JFB18007'")).rows[0].n, 0);
   const all = (await call("GET", "/officer/members")).body.members.map((x) => x.full_name);
   assert.deepEqual(all, ["Andre Clarke", "Kerry-Ann Brown"]);
+});
+
+await t("the change log: who changed whose leave, and when", async () => {
+  assert.equal((await call("GET", "/officer/log", undefined, "")).status, 401);
+  // Set up by the API on a database from before v2.4, every member with their own id.
+  const [ids] = (await admin.query("select count(*)::int n, count(distinct uid)::int u from members")).rows;
+  assert.ok(ids.n > 0 && ids.u === ids.n, JSON.stringify(ids));
+  const all = (await call("GET", "/officer/log?limit=200")).body;
+  assert.equal(all.more, false);
+  const log = all.entries;
+  assert.ok(log.every((e) => e.officer === "officer@example.com" && e.at), "every change says who and when");
+  assert.deepEqual(log.map((e) => e.id), [...log.map((e) => e.id)].sort((a, b) => b - a), "newest first");
+  const said = (action, re) => {
+    const e = log.find((x) => x.action === action && re.test(x.summary));
+    assert.ok(e, `no ${action} matching ${re}:\n${log.map((x) => `${x.action}: ${x.summary}`).join("\n")}`);
+    return e;
+  };
+  const added = said("member.add", /^Added Kerry-Ann Brown \(JFB14027\).*Port Antonio$/);
+  assert.deepEqual([added.emp_no, added.member_name], ["JFB14027", "Kerry-Ann Brown"]);
+  said("allowance", /^Allowance for 2026 set: S 10 · D 20$/);
+  said("leave.add", /^Added sick leave, 5–7 Mar 2026 \(3 days, medical cert\.\), note “Cert”$/);
+  said("leave.edit", /^Changed sick leave, 5–7 Mar 2026 .* → sick leave, 5–6 Mar 2026 \(1\.5 days\), note removed$/);
+  said("member.edit", /made inactive$/);
+  said("member.edit", /made active$/);
+  assert.equal(said("member.edit", /number JFB14027 → JFB14029/).emp_no, "JFB14029");
+  assert.ok(!log.some((e) => /→ JFB14027/.test(e.summary) && e.member_name === "Andre Clarke"), "a refused change isn't logged");
+  assert.equal(said("rank-allowances", /^Rank allowances: /).emp_no, null);
+  said("allowance", /^Allowance for 2026: S – · D – → S 12 · D 24 \(rank allowance changed\)$|^Allowance for 2026 set: S 12 · D 24 \(rank allowance changed\)$/);
+  said("allowance", /^Allowance for 2027 set: S – · D 18 \(given out by rank\)$/);
+  said("member.import", /^Added Damion Campbell \(JFB18007\).* by import, with 1 allowance and 1 leave entry$/);
+  said("leave.delete", /^Deleted departmental leave, 3–7 Aug 2026 \(5 days\)$/);
+  said("member.delete", /^Deleted Damion Campbell \(JFB18007\) and all their leave \(0 entries\)$/);
+
+  // One member's history follows them through a new number, and only theirs.
+  const mine = (await call("GET", "/officer/log?member=jfb14027")).body.entries;
+  assert.ok(mine.length >= 8 && mine.every((e) => e.member_name === "Kerry-Ann Brown"), JSON.stringify(mine));
+  assert.ok(mine.some((e) => e.emp_no === "JFB14029"), "includes what was done under the other number");
+  assert.deepEqual((await call("GET", "/officer/log?member=JFB18007")).body.entries, [], "a deleted member has no record to open");
+  assert.equal((await call("GET", "/officer/log?member=JFB1")).status, 400);
+
+  // Nothing changed, nothing logged; a refused change, nothing logged.
+  const count = async () => (await admin.query("select count(*)::int n from change_log")).rows[0].n;
+  const n0 = await count();
+  await call("PUT", "/officer/members/JFB14027/allowances/2026", { sick_days: 10, dept_days: 20 });
+  const m = (await call("GET", "/officer/members/JFB14027")).body.member;
+  await call("POST", "/officer/members", { original: m.emp_no, emp_no: m.emp_no, full_name: m.full_name, rank: m.rank, station: m.station, active: m.active });
+  const e = m.entries[0];
+  await call("POST", `/officer/members/${m.emp_no}/entries`, e);
+  assert.equal((await call("PUT", "/officer/rank-allowances", { ranks: {}, rows: [{ emp_no: "JFB0911", year: 2026 }] })).status, 400);
+  assert.equal(await count(), n0);
+  await call("POST", `/officer/members/${m.emp_no}/entries`, { ...e, note: "Seen by Dr Reid" });
+  const [last] = (await call("GET", "/officer/log?limit=1")).body.entries;
+  assert.equal(last.summary, "Changed the note on sick leave, 5–6 Mar 2026 (1.5 days): “Seen by Dr Reid”");
+
+  // A page at a time.
+  const p1 = (await call("GET", "/officer/log?limit=3")).body;
+  assert.equal(p1.entries.length, 3);
+  assert.equal(p1.more, true);
+  const p2 = (await call("GET", `/officer/log?limit=3&before=${p1.entries[2].id}`)).body;
+  assert.ok(p2.entries[0].id < p1.entries[2].id);
+  assert.deepEqual([...p1.entries, ...p2.entries].map((x) => x.id), (await call("GET", "/officer/log?limit=6")).body.entries.map((x) => x.id));
 });
 
 await t("a new password signs the officer out everywhere", async () => {

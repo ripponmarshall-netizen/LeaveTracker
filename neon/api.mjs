@@ -12,7 +12,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import pg from "pg";
 import { attachDatabasePool } from "@neon/functions";
-import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf } from "../logic.js";
+import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText } from "../logic.js";
 
 // Dates stay as "2026-03-05", not JS Dates; numeric columns come back as numbers.
 pg.types.setTypeParser(1082, (v) => v);
@@ -58,6 +58,47 @@ async function tx(fn) {
   }
 }
 const touch = (c, emp) => c.query("update members set updated_at = now() where emp_no = $1", [emp]);
+
+/* ------------------------------------------------------- the change log */
+/* The table and the members' fixed ids came in v2.4. A database set up
+   before then gets them here, once per start, so there's nothing to run by
+   hand (neon/schema.sql has the same). Checked first, so the ALTER only
+   ever runs on a database that needs it. */
+const LOG_SCHEMA = `
+  alter table members add column if not exists uid uuid not null default gen_random_uuid();
+  create unique index if not exists members_uid on members (uid);
+  create table if not exists change_log (
+    id bigint generated always as identity primary key, at timestamptz not null default now(),
+    officer text not null, member_uid uuid, emp_no text, member_name text,
+    action text not null, summary text not null);
+  create index if not exists change_log_member on change_log (member_uid, id);`;
+let schemaP = null;
+const ensureLog = () => (schemaP ??= (async () => {
+  const { rows: [r] } = await pool.query(`select to_regclass('change_log') is not null as log,
+    exists (select 1 from information_schema.columns
+            where table_schema = current_schema() and table_name = 'members' and column_name = 'uid') as uid`);
+  if (!r.log || !r.uid) await pool.query(LOG_SCHEMA);
+})().catch((e) => {
+  schemaP = null;
+  console.error(e);
+  throw new Problem(500, "The change log couldn't be set up. Run neon/schema.sql in the Neon SQL Editor, then try again.");
+}));
+
+/* One line in the log, in the same transaction as the change it describes.
+   `m` is the member as it is after the change ({ uid, emp_no, full_name }). */
+async function logChange(t, officer, m, action, summary) {
+  if (!summary) return; // nothing actually changed
+  await t.query(
+    "insert into change_log (officer, member_uid, emp_no, member_name, action, summary) values ($1, $2, $3, $4, $5, $6)",
+    [officer, m?.uid ?? null, m?.emp_no ?? null, m?.full_name ?? null, action, summary],
+  );
+}
+/* The member to change, locked for the rest of the transaction. */
+async function lockMember(t, emp) {
+  const { rows: [m] } = await t.query("select uid, emp_no, full_name, rank, station, active from members where emp_no = $1 for update", [emp]);
+  if (!m) throw new Problem(404, "That member no longer exists. Reload the list.");
+  return m;
+}
 
 const text = (v, max, what) => {
   const s = String(v ?? "").trim().replace(/\s+/g, " ");
@@ -107,13 +148,17 @@ function entry(e) {
 }
 
 async function putAllowance(c, emp, y, a) {
+  const { rows: [before] } = await c.query(`select ${COL_LIST} from entitlements where emp_no = $1 and year = $2`, [emp, y]);
   await c.query(
     `insert into entitlements (emp_no, year, ${COL_LIST}) values ($1, $2, ${params(3)})
      on conflict (emp_no, year) do update set ${COLS.map((col) => `${col} = excluded.${col}`).join(", ")}`,
     [emp, y, ...vals(a)],
   );
+  return before || null;
 }
 async function putEntry(c, emp, id, e) {
+  const { rows: [before] } = await c.query(
+    "select kind, start_date, end_date, days, certified, note from entries where id = $1 and emp_no = $2", [id, emp]);
   const r = await c.query(
     `insert into entries (id, emp_no, kind, start_date, end_date, days, certified, note) values ($1, $2, $3, $4, $5, $6, $7, $8)
      on conflict (id) do update set kind = excluded.kind, start_date = excluded.start_date, end_date = excluded.end_date,
@@ -122,6 +167,7 @@ async function putEntry(c, emp, id, e) {
     [id, emp, e.kind, e.start_date, e.end_date, e.days, e.certified, e.note],
   );
   if (!r.rowCount) throw new Problem(409, "That leave entry belongs to someone else.");
+  return before || null;
 }
 
 /* Members as the app shapes them: allowances and leave as lists. */
@@ -227,6 +273,7 @@ app.use("/officer/*", async (c, next) => {
   const { rows } = await pool.query("select email from officers where id = $1 and token_version = $2", [claims.sub, claims.v]);
   if (!rows[0]) throw new Problem(401, "Your sign-in has expired. Sign in again.");
   c.set("officer", rows[0].email);
+  await ensureLog();
   await next();
 });
 
@@ -244,48 +291,62 @@ app.post("/officer/members", async (c) => {
   const emp = empNo(body?.emp_no);
   const d = details(body);
   const original = body?.original ? empNo(body.original) : null;
+  const who = c.get("officer");
   await tx(async (t) => {
     if (!original) {
-      await t.query("insert into members (emp_no, full_name, rank, station, active) values ($1, $2, $3, $4, $5)",
+      const { rows: [m] } = await t.query(
+        "insert into members (emp_no, full_name, rank, station, active) values ($1, $2, $3, $4, $5) returning uid, emp_no, full_name, rank, station",
         [emp, d.full_name, d.rank, d.station, d.active]);
+      await logChange(t, who, m, "member.add", logText.memberAdded(m));
     } else {
-      const r = await t.query(
-        "update members set emp_no = $1, full_name = $2, rank = $3, station = $4, active = $5, updated_at = now() where emp_no = $6",
+      const before = await lockMember(t, original);
+      const { rows: [m] } = await t.query(
+        "update members set emp_no = $1, full_name = $2, rank = $3, station = $4, active = $5, updated_at = now() where emp_no = $6 returning uid, emp_no, full_name, rank, station, active",
         [emp, d.full_name, d.rank, d.station, d.active, original]);
-      if (!r.rowCount) throw new Problem(404, "That member no longer exists. Reload the list.");
+      await logChange(t, who, m, "member.edit", logText.memberChanged(before, m));
     }
   });
   return c.json({ emp_no: emp });
 });
 app.delete("/officer/members/:emp", async (c) => {
-  await pool.query("delete from members where emp_no = $1", [empNo(c.req.param("emp"))]);
+  const emp = empNo(c.req.param("emp"));
+  await tx(async (t) => {
+    const { rows: [m] } = await t.query("select uid, emp_no, full_name from members where emp_no = $1 for update", [emp]);
+    if (!m) return;
+    const { rows: [{ n }] } = await t.query(`select count(*)::int as n from entries where emp_no = $1 and kind in (${KIND_LIST})`, [emp]);
+    await logChange(t, c.get("officer"), m, "member.delete", logText.memberDeleted(m, n));
+    await t.query("delete from members where emp_no = $1", [emp]);
+  });
   return c.json({ ok: true });
 });
 
 app.put("/officer/members/:emp/allowances/:year", async (c) => {
   const emp = empNo(c.req.param("emp"));
   const a = allowance(await c.req.json());
+  const y = year(c.req.param("year"));
   await tx(async (t) => {
-    if (!(await t.query("select 1 from members where emp_no = $1 for update", [emp])).rowCount)
-      throw new Problem(404, "That member no longer exists. Reload the list.");
-    await putAllowance(t, emp, year(c.req.param("year")), a);
+    const m = await lockMember(t, emp);
+    const before = await putAllowance(t, emp, y, a);
+    await logChange(t, c.get("officer"), m, "allowance", logText.allowance(y, before, a));
     await touch(t, emp);
   });
   return c.json({ ok: true });
 });
 
 // Many allowances at once: [{ emp_no, year, sick_days, dept_days }].
-async function putRows(t, rows) {
+async function putRows(t, rows, who, why) {
   if (!Array.isArray(rows) || rows.length > 5000) throw bad("Too many allowances at once.");
   for (const r of rows) {
-    const emp = empNo(r.emp_no);
-    await putAllowance(t, emp, year(r.year), allowance(r));
+    const emp = empNo(r.emp_no), y = year(r.year), a = allowance(r);
+    const m = await lockMember(t, emp);
+    const before = await putAllowance(t, emp, y, a);
+    await logChange(t, who, m, "allowance", logText.allowance(y, before, a, why));
     await touch(t, emp);
   }
 }
 app.post("/officer/allowances", async (c) => {
   const { rows } = await c.req.json();
-  await tx((t) => putRows(t, rows));
+  await tx((t) => putRows(t, rows, c.get("officer"), " (given out by rank)"));
   return c.json({ ok: true });
 });
 
@@ -295,9 +356,10 @@ app.post("/officer/members/:emp/entries", async (c) => {
   const e = entry(body);
   const id = idOf(body?.id);
   await tx(async (t) => {
-    if (!(await t.query("select 1 from members where emp_no = $1 for update", [emp])).rowCount)
-      throw new Problem(404, "That member no longer exists. Reload the list.");
-    await putEntry(t, emp, id, e);
+    const m = await lockMember(t, emp);
+    const before = await putEntry(t, emp, id, e);
+    if (before) await logChange(t, c.get("officer"), m, "leave.edit", logText.leaveChanged(before, e));
+    else await logChange(t, c.get("officer"), m, "leave.add", logText.leaveAdded(e));
     await touch(t, emp);
   });
   return c.json({ id });
@@ -305,7 +367,10 @@ app.post("/officer/members/:emp/entries", async (c) => {
 app.delete("/officer/members/:emp/entries/:id", async (c) => {
   const emp = empNo(c.req.param("emp"));
   await tx(async (t) => {
-    await t.query("delete from entries where id = $1 and emp_no = $2", [c.req.param("id"), emp]);
+    const { rows: [m] } = await t.query("select uid, emp_no, full_name from members where emp_no = $1 for update", [emp]);
+    const { rows: [gone] } = await t.query(
+      "delete from entries where id = $1 and emp_no = $2 returning kind, start_date, end_date, days, certified, note", [c.req.param("id"), emp]);
+    if (m && gone) await logChange(t, c.get("officer"), m, "leave.delete", logText.leaveDeleted(gone));
     await touch(t, emp);
   });
   return c.json({ ok: true });
@@ -315,17 +380,21 @@ app.delete("/officer/members/:emp/entries/:id", async (c) => {
 app.post("/officer/import", async (c) => {
   const { members } = await c.req.json();
   if (!Array.isArray(members) || members.length > 5000) throw bad("Import up to 5,000 members at a time.");
+  const who = c.get("officer");
   await tx(async (t) => {
     for (const m of members) {
       const emp = empNo(m.emp_no);
       const d = details(m);
-      await t.query("insert into members (emp_no, full_name, rank, station, active) values ($1, $2, $3, $4, $5)",
+      const { rows: [added] } = await t.query(
+        "insert into members (emp_no, full_name, rank, station, active) values ($1, $2, $3, $4, $5) returning uid, emp_no, full_name, rank, station",
         [emp, d.full_name, d.rank, d.station, d.active]).catch((e) => {
         if (e.code === "23505") throw new Problem(409, `Nobody added: ${emp} is already in use. Reload the list and import again; members already here are skipped.`);
         throw e;
       });
-      for (const a of m.entitlements || []) await putAllowance(t, emp, year(a.year), allowance(a));
-      for (const e of m.entries || []) await putEntry(t, emp, idOf(e.id), entry(e));
+      const ents = m.entitlements || [], leave = m.entries || [];
+      for (const a of ents) await putAllowance(t, emp, year(a.year), allowance(a));
+      for (const e of leave) await putEntry(t, emp, idOf(e.id), entry(e));
+      await logChange(t, who, added, "member.import", logText.memberImported(added, ents.length, leave.length));
     }
   });
   return c.json({ added: members.length });
@@ -340,13 +409,41 @@ app.put("/officer/rank-allowances", async (c) => {
   const { ranks, rows = [] } = await c.req.json();
   const table = checkRankTable(ranks);
   if (!table) throw bad("Those rank allowances aren't right.");
+  const who = c.get("officer");
   await tx(async (t) => {
+    const { rows: old } = await t.query(`select rank_id, ${COL_LIST} from rank_allowances for update`);
+    const before = Object.fromEntries(old.map(({ rank_id, ...a }) => [rank_id, a]));
     await t.query("delete from rank_allowances");
     for (const [id, a] of Object.entries(table))
       await t.query(`insert into rank_allowances (rank_id, ${COL_LIST}) values ($1, ${params(2)})`, [id, ...vals(a)]);
-    await putRows(t, rows);
+    await logChange(t, who, null, "rank-allowances", logText.rankTable(before, table));
+    await putRows(t, rows, who, " (rank allowance changed)");
   });
   return c.json({ ok: true });
+});
+
+// The change log, newest first, a page at a time: everyone's, or one
+// member's (by their current number; it follows them through a new one).
+app.get("/officer/log", async (c) => {
+  const limit = Math.min(200, Math.max(1, Number(c.req.query("limit")) || 50));
+  const before = Number(c.req.query("before")) || null;
+  const where = [], args = [];
+  const member = c.req.query("member");
+  if (member) {
+    const { rows: [m] } = await pool.query("select uid from members where emp_no = $1", [empNo(member)]);
+    if (!m) return c.json({ entries: [], more: false });
+    args.push(m.uid);
+    where.push(`member_uid = $${args.length}`);
+  }
+  if (before) {
+    args.push(before);
+    where.push(`id < $${args.length}`);
+  }
+  args.push(limit + 1);
+  const { rows } = await pool.query(
+    `select id::int as id, at, officer, emp_no, member_name, action, summary from change_log
+     ${where.length ? `where ${where.join(" and ")}` : ""} order by id desc limit $${args.length}`, args);
+  return c.json({ entries: rows.slice(0, limit), more: rows.length > limit });
 });
 
 export default app;

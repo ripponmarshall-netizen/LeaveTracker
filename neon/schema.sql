@@ -76,6 +76,25 @@ insert into app_secret (key)
   values (encode(gen_random_bytes(32), 'base64'))
   on conflict (id) do nothing;
 
+-- The change log (v2.4): every change an officer makes, who made it, when,
+-- whose record and what changed. Written by the API in the same transaction
+-- as the change, and never edited. Kept when a member is deleted.
+-- Each member gets a fixed id (uid) so their history follows them through a
+-- new employment number. The API adds both to an older database by itself.
+alter table members add column if not exists uid uuid not null default gen_random_uuid();
+create unique index if not exists members_uid on members (uid);
+create table if not exists change_log (
+  id          bigint generated always as identity primary key,
+  at          timestamptz not null default now(),
+  officer     text not null,  -- the officer's email
+  member_uid  uuid,           -- whose record (null: the rank allowances)
+  emp_no      text,           -- their number and name at the time
+  member_name text,
+  action      text not null,
+  summary     text not null
+);
+create index if not exists change_log_member on change_log (member_uid, id);
+
 -- A new password signs the officer out on every device.
 create or replace function officers_bump_token() returns trigger language plpgsql as $$
 begin

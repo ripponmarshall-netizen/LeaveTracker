@@ -1248,7 +1248,8 @@ button.lt-entry {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-areas:
     "add rank"
-    "imp dl";
+    "imp dl"
+    "log log";
   gap: 8px;
   margin-top: 16px;
 }
@@ -1264,6 +1265,9 @@ button.lt-entry {
 .lt-actions .is-dl {
   grid-area: dl;
 }
+.lt-actions .is-log {
+  grid-area: log;
+}
 .lt-actions .lt-btn {
   padding-inline: 10px;
 }
@@ -1276,7 +1280,7 @@ button.lt-entry {
 @media (max-width: 359px) {
   .lt-actions {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "add" "rank" "imp" "dl";
+    grid-template-areas: "add" "rank" "imp" "dl" "log";
   }
 }
 
@@ -1520,6 +1524,30 @@ button.lt-entry {
   padding-left: 4px;
   padding-right: 4px;
 }
+/* The change log: what changed, then whose, who and when. */
+.lt-log {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.lt-loglist > :last-child .lt-log {
+  border-bottom: none;
+}
+.lt-log-what {
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.lt-log-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-faint);
+  overflow-wrap: anywhere;
+}
+.lt-log-meta b {
+  color: var(--ink-dim);
+  font-weight: 600;
+}
 /* Import: what will happen, before it does. */
 .lt-import-sum {
   margin: -2px 0 12px;
@@ -1720,7 +1748,13 @@ button.lt-entry {
 }
 .lt-seg.is-full {
   display: grid;
-  grid-auto-columns: 1fr;
+  grid-auto-columns: minmax(0, 1fr);
+}
+/* Equal columns: four tabs ("Allowance", "History"…) fit a phone. */
+.lt-seg.is-full button {
+  padding-inline: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .lt-seg-pill {
   position: absolute;
@@ -2157,7 +2191,8 @@ button.lt-entry:active {
     grid-template-areas:
       "add add"
       "rank rank"
-      "imp dl";
+      "imp dl"
+      "log log";
   }
 }
 

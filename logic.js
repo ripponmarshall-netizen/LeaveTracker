@@ -461,12 +461,14 @@ const csvCell = (v) => {
   if (typeof v === "string" && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
   return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
-/* Every leave entry, one row each, for a spreadsheet. */
-export function leaveCsv(members) {
+/* Every leave entry, one row each, for a spreadsheet. With `month`
+   ("2026-12"), only leave that starts in that month: a spell that runs on
+   into the next month counts in full in the month it starts, as with years. */
+export function leaveCsv(members, month = "") {
   const rows = [["emp_no", "full_name", "rank", "station", "active", "kind", "start_date", "end_date", "days", "medical_certificate", "note"]];
   for (const m of [...(members || [])].sort((a, b) => a.full_name.localeCompare(b.full_name)))
     for (const e of [...(m.entries || [])].sort((a, b) => (a.start_date < b.start_date ? -1 : 1)))
-      rows.push([m.emp_no, m.full_name, m.rank, m.station, m.active ? "yes" : "no", e.kind, e.start_date, e.end_date, e.days, e.certified ? "yes" : "", e.note]);
+      if (!month || String(e.start_date).slice(0, 7) === month) rows.push([m.emp_no, m.full_name, m.rank, m.station, m.active ? "yes" : "no", e.kind, e.start_date, e.end_date, e.days, e.certified ? "yes" : "", e.note]);
   return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
@@ -482,3 +484,81 @@ export function checkEntry(e) {
   if (roundHalf(d) !== d) return "Use whole or half days (e.g. 2 or 2.5).";
   return "";
 }
+
+/* How many spells of leave start in `month` ("2026-12"), across members. */
+export function countInMonth(members, month) {
+  let n = 0;
+  for (const m of members || []) for (const e of m.entries || []) if (String(e.start_date).slice(0, 7) === month) n++;
+  return n;
+}
+export const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/* ----- the change log -----
+   What each change says, in plain words. The API writes these when the
+   officer changes something (and the demo does the same), so the log reads
+   the same everywhere. "" means nothing actually changed: nothing is logged. */
+
+/* "S 10 · D 20", with – for a kind not set. */
+export function allowanceText(a) {
+  return KIND_KEYS.map((k) => `${KINDS[k].letter} ${a?.[KINDS[k].col] == null ? "–" : fmtNum(a[KINDS[k].col])}`).join(" · ");
+}
+/* "Sick leave, 5–7 Mar 2026 (3 days, medical cert.)" */
+export function leaveText(e) {
+  const label = KINDS[e.kind]?.label || "Leave";
+  const cert = e.kind === "sick" && e.certified ? ", medical cert." : "";
+  return `${label}, ${fmtRange(e.start_date, e.end_date, true)} (${fmtDays(e.days)}${cert})`;
+}
+const lower1 = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+const quoted = (s) => {
+  const t = String(s || "").trim().replace(/\s+/g, " ");
+  return `“${t.length > 60 ? t.slice(0, 57) + "…" : t}”`;
+};
+const orDash = (s) => String(s ?? "").trim() || "–";
+export const logText = {
+  memberAdded(m, how = "") {
+    const extra = [rankLabel(m.rank), String(m.station || "").trim()].filter(Boolean).map((x) => `, ${x}`).join("");
+    return `Added ${m.full_name} (${m.emp_no})${extra}${how}`;
+  },
+  memberImported(m, allowances = 0, leave = 0) {
+    const what = [allowances && `${allowances} ${allowances === 1 ? "allowance" : "allowances"}`,
+      leave && `${leave} leave ${leave === 1 ? "entry" : "entries"}`].filter(Boolean).join(" and ");
+    return this.memberAdded(m, ` by import${what ? `, with ${what}` : ""}`);
+  },
+  memberChanged(before, after) {
+    const parts = [];
+    if (before.emp_no !== after.emp_no) parts.push(`number ${before.emp_no} → ${after.emp_no}`);
+    if (before.full_name !== after.full_name) parts.push(`name ${before.full_name} → ${after.full_name}`);
+    if (rankLabel(before.rank) !== rankLabel(after.rank)) parts.push(`rank ${orDash(rankLabel(before.rank))} → ${orDash(rankLabel(after.rank))}`);
+    if (orDash(before.station) !== orDash(after.station)) parts.push(`station ${orDash(before.station)} → ${orDash(after.station)}`);
+    if (!!before.active !== !!after.active) parts.push(after.active ? "made active" : "made inactive");
+    return parts.length ? `Changed details: ${parts.join("; ")}` : "";
+  },
+  memberDeleted(m, entries) {
+    return `Deleted ${m.full_name} (${m.emp_no}) and all their leave (${entries} ${entries === 1 ? "entry" : "entries"})`;
+  },
+  allowance(year, before, after, why = "") {
+    if (sameAllowance(before, after)) return "";
+    return hasAllowance(before)
+      ? `Allowance for ${year}: ${allowanceText(before)} → ${allowanceText(after)}${why}`
+      : `Allowance for ${year} set: ${allowanceText(after)}${why}`;
+  },
+  leaveAdded(e) {
+    return `Added ${lower1(leaveText(e))}${e.note ? `, note ${quoted(e.note)}` : ""}`;
+  },
+  leaveChanged(before, after) {
+    const a = leaveText(before), b = leaveText(after);
+    const noteChanged = String(before.note || "").trim() !== String(after.note || "").trim();
+    if (a === b && !noteChanged) return "";
+    const note = !noteChanged ? "" : after.note ? `, note ${quoted(after.note)}` : ", note removed";
+    return a === b ? `Changed the note on ${lower1(a)}${note.replace(/^, note/, ":")}` : `Changed ${lower1(a)} → ${lower1(b)}${note}`;
+  },
+  leaveDeleted(e) {
+    return `Deleted ${lower1(leaveText(e))}`;
+  },
+  rankTable(before, after) {
+    const parts = RANKS.filter((r) => !sameAllowance(before?.[r.id], after?.[r.id])).map(
+      (r) => `${r.abbr} ${allowanceText(before?.[r.id])} → ${allowanceText(after?.[r.id])}`,
+    );
+    return parts.length ? `Rank allowances: ${parts.join("; ")}` : "";
+  },
+};
