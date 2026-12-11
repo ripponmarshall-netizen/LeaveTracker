@@ -10,14 +10,14 @@ import {
   Card, SectionHead, SegToggle, AnimatedNumber, Collapse, Ring, AnimatedRow, Modal, ModalHead,
   Field, Switch, Spinner, showToast, ToastHost, askConfirm, ConfirmHost, cx,
   LockIcon, XIcon, SearchIcon, PlusIcon, ArrowLeftIcon, LogoutIcon, RefreshIcon, CalendarIcon,
-  ClockIcon, ShieldIcon, CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon, MarkIcon, EyeIcon, EyeOffIcon,
+  ClockIcon, ShieldIcon, CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon, MarkIcon, EyeIcon, EyeOffIcon, HistoryIcon,
 } from "./ui.js";
 import * as L from "./logic.js";
 import { api, DEMO, DEMO_PASSWORD } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.3";
+const VERSION = "2.4";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -417,6 +417,7 @@ function AdminView() {
   const [rankDlg, setRankDlg] = useState(false);
   const [importing, setImporting] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   const [leaving, setLeaving] = useState([]);
   const searchRef = useRef(null);
 
@@ -442,6 +443,7 @@ function AdminView() {
     setRankDlg(false);
     setImporting(false);
     setDownloading(false);
+    setLogOpen(false);
     if (!user) return;
     api.isAdmin().then(setAdmin, (e) => {
       setAdmin(false);
@@ -538,6 +540,7 @@ function AdminView() {
           <button type="button" class="lt-btn is-rank" onClick=${() => setRankDlg(true)} disabled=${!table}><${CalendarIcon} size=${17} /> Rank allowances</button>
           <button type="button" class="lt-btn is-sm is-imp" onClick=${() => setImporting(true)} disabled=${members == null}><${UploadIcon} /> Import members</button>
           <button type="button" class="lt-btn is-sm is-dl" onClick=${() => setDownloading(true)} disabled=${!members?.length}><${DownloadIcon} /> Download</button>
+          <button type="button" class="lt-btn is-sm is-log" onClick=${() => setLogOpen(true)}><${HistoryIcon} /> Change log</button>
         </div>
         ${tableErr && html`<div class="lt-error" style="margin-top:10px">Rank allowances couldn't load (${tableErr}). Reload to try again.</div>`}
       <//>
@@ -610,6 +613,11 @@ function AdminView() {
         onSaved=${(t, changedMembers) => { setTable(t); if (changedMembers) reload(); }} />`}
     ${importing && html`<${ImportDialog} members=${members || []} table=${table} onClose=${() => setImporting(false)} onDone=${reload} />`}
     ${downloading && html`<${DownloadDialog} members=${members || []} table=${table} onClose=${() => setDownloading(false)} />`}
+    ${logOpen && html`<${Modal} label="Change log" maxWidth=${560} onClose=${() => setLogOpen(false)}>
+        ${(close) => html`
+          <${ModalHead} title="Change log" sub="Every change to the records: what changed, whose, who made it and when." onClose=${close} />
+          <${ChangeList} />`}
+      <//>`}
   `;
 }
 
@@ -764,9 +772,9 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
       <${UpdatedLine} iso=${member.updated_at} />
       <div style="margin:14px 0 12px">
         <${SegToggle} full label="Section" value=${tab} onChange=${setTab}
-          options=${[{ v: "leave", l: "Leave" }, { v: "allowance", l: "Allowance" }, { v: "details", l: "Details" }]} />
+          options=${[{ v: "leave", l: "Leave" }, { v: "allowance", l: "Allowance" }, { v: "details", l: "Details" }, { v: "history", l: "History" }]} />
       </div>
-      ${tab !== "details" && html`<div class="lt-inline">
+      ${(tab === "leave" || tab === "allowance") && html`<div class="lt-inline">
         <span class="label">Year</span>
         <${SegToggle} small label="Year" value=${year} onChange=${setYear} options=${years.map((y) => ({ v: y, l: String(y) }))} />
       </div>`}
@@ -783,6 +791,9 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
       ${tab === "allowance" && html`<div key=${"a" + year} class="lt-swap">
         <${AllowanceForm} member=${member} rankAllowance=${rankAllowance} year=${year} promoted=${promoted}
           onSaved=${() => { setPromoted(false); onChanged(); }} />
+      </div>`}
+      ${tab === "history" && html`<div class="lt-swap">
+        <${ChangeList} key=${member.updated_at} member=${member.emp_no} />
       </div>`}
       ${tab === "details" && html`<div class="lt-swap">
         <${MemberForm} member=${member} onDeleted=${() => { deleted.current = member.emp_no; close(); }}
@@ -812,7 +823,7 @@ function readAllowances(typed) {
 }
 const typedFrom = (ent) => Object.fromEntries(KIND_LIST.map((k) => [k.key, ent?.[k.col] == null ? "" : String(ent[k.col])]));
 /* "S 10 · D 20", with – for a kind not set. */
-const allowanceText = (ent) => KIND_LIST.map((k) => `${k.letter} ${ent?.[k.col] == null ? "–" : L.fmtNum(ent[k.col])}`).join(" · ");
+const allowanceText = L.allowanceText;
 
 function AllowanceBoxes({ typed, setTyped }) {
   return html`<div class="lt-row2">
@@ -957,6 +968,53 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
     ${member && html`<button type="button" class="lt-btn is-danger is-block" style="margin-top:18px" onClick=${remove}>
       <${TrashIcon} /> Delete member</button>`}
   </form>`;
+}
+
+/* ------------------------------------------------------- change log */
+/* Changes, newest first: what changed, whose record (in the Division-wide
+   list), which officer and when. With `member`, only that member's. */
+function ChangeList({ member }) {
+  const [rows, setRows] = useState(null);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const load = async (before) => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api.getLog({ member, before });
+      setRows((cur) => (before ? [...(cur || []), ...r.entries] : r.entries));
+      setMore(!!r.more);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+  if (rows == null)
+    return error
+      ? html`<div class="lt-error" role="alert">${error} <button type="button" class="lt-link" onClick=${() => load()}>Try again</button></div>`
+      : html`<div class="lt-empty" aria-label="Loading changes"><${Spinner} /></div>`;
+  if (!rows.length)
+    return html`<div class="lt-empty">${member ? "No changes to this record yet." : "No changes yet."} Changes are kept from v2.4 on.</div>`;
+  return html`<div>
+    <div class="lt-list lt-loglist">
+      ${rows.map((x, i) => html`<${AnimatedRow} key=${x.id} index=${i}>
+        <div class="lt-log">
+          <div class="lt-log-what">${x.summary}</div>
+          <div class="lt-log-meta">
+            ${!member && x.member_name && html`<b>${x.member_name}</b> ${x.emp_no} · `}${x.officer} · ${L.fmtStamp(x.at)}
+          </div>
+        </div>
+      <//>`)}
+    </div>
+    ${error && html`<div class="lt-error" role="alert" style="margin-top:8px">${error}</div>`}
+    ${more && html`<button type="button" class="lt-btn is-sm is-block" style="margin-top:10px" disabled=${busy}
+      onClick=${() => load(rows[rows.length - 1].id)}>${busy ? html`<${Spinner} /> Loading…` : "Show older changes"}</button>`}
+  </div>`;
 }
 
 /* -------------------------------------------------- add / edit leave */
@@ -1251,6 +1309,20 @@ function saveFile(name, type, text) {
 }
 function DownloadDialog({ members, table, onClose }) {
   const stamp = L.todayISO();
+  // One month's leave, for the monthly report: this month to start with.
+  const [mon, setMon] = useState(+stamp.slice(5, 7));
+  const [yr, setYr] = useState(+stamp.slice(0, 4));
+  const years = useMemo(
+    () => [...new Set([+stamp.slice(0, 4), ...members.flatMap((m) => (m.entries || []).map((e) => L.yearOf(e.start_date)))])].sort((a, b) => b - a),
+    [members],
+  );
+  const ym = `${yr}-${String(mon).padStart(2, "0")}`;
+  const monthName = `${L.MONTH_NAMES[mon - 1]} ${yr}`;
+  const inMonth = L.countInMonth(members, ym);
+  const leaveMonth = () => {
+    saveFile(`leave-${ym}.csv`, "text/csv", L.leaveCsv(members, ym));
+    showToast(`Leave for ${monthName} downloaded`);
+  };
   const backup = () => {
     saveFile(`leave-tracker-backup-${stamp}.json`, "application/json",
       JSON.stringify({ app: "Leave Tracker", version: VERSION, exported_at: new Date().toISOString(), rank_allowances: table || undefined, members }, null, 1));
@@ -1270,7 +1342,24 @@ function DownloadDialog({ members, table, onClose }) {
       </p>
       <button type="button" class="lt-btn is-block" onClick=${leave}><${DownloadIcon} /> All leave as a spreadsheet</button>
       <p class="lt-hint" style="margin:6px 2px 4px">One row per spell of leave (CSV), for Numbers, Excel or Google Sheets.</p>
-      <p class="lt-hint" style="margin:10px 2px 0;color:var(--warn)">Both files include sick leave. Treat them like the paper records.</p>
+      <hr class="lt-divider" />
+      <div class="label" style="margin:0 2px 8px">One month's leave</div>
+      <div class="lt-row2">
+        <select class="lt-input" aria-label="Month" value=${mon} onChange=${(e) => setMon(+e.currentTarget.value)}>
+          ${L.MONTH_NAMES.map((n, i) => html`<option key=${n} value=${i + 1}>${n}</option>`)}
+        </select>
+        <select class="lt-input" aria-label="Year" value=${yr} onChange=${(e) => setYr(+e.currentTarget.value)}>
+          ${years.map((y) => html`<option key=${y} value=${y}>${y}</option>`)}
+        </select>
+      </div>
+      <button type="button" class="lt-btn is-block" style="margin-top:10px" onClick=${leaveMonth} disabled=${!inMonth}>
+        <${DownloadIcon} /> ${inMonth ? `Leave for ${monthName}` : `No leave in ${monthName}`}
+      </button>
+      <p class="lt-hint" style="margin:6px 2px 4px">
+        ${inMonth ? `${plural(inMonth, "spell")} of leave. ` : ""}Leave that starts in that month, one row per spell, for a monthly report.
+        A spell that runs on into the next month counts in full in the month it starts, as with years.
+      </p>
+      <p class="lt-hint" style="margin:10px 2px 0;color:var(--warn)">These files include sick leave. Treat them like the paper records.</p>
     `}
   <//>`;
 }
