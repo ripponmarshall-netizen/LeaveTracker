@@ -5,7 +5,7 @@ A small web app for tracking **sick** and **departmental leave** in the Portland
 - **Members** type their employment number (JFB and the digits after it) and see their own record: days allowed, taken and left for each kind of leave, every spell of leave with its dates, and **the date and time the record was last updated**. On a shared computer the number isn't remembered unless they switch **Remember my number** on.
 - **The leave officer** (one account) signs in to add members, set each year's allowances and record leave. Every change moves the "updated" date the member sees.
 
-The look is quiet and monochrome, in dark and light themes: neutral surfaces with hairline edges, and ink-coloured buttons for the one thing to do on each screen. There's no logo or crest; the mark is a plain calendar. Colour is kept for meaning only: red for sick leave, blue for departmental, amber for over or out of date, green for up to date. The spring animations and pull-down sheets come from the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator). There's no build step: the files in this repo are the site.
+The look is a station logbook, kept tidy, in dark and light themes: neutral surfaces with hairline edges, and colour kept for meaning only (red for sick leave, blue for departmental, amber for over or out of date, green for up to date). There's no logo or crest; the mark is a plain calendar. Prose is in the system sans; anything that is part of the record (numbers, dates, the employment number, form labels) is typed in Courier Prime. The main button on each screen is a typewriter key that presses down onto its shelf, the employment number is typed onto five blanks, leave rows are ruled like a ledger, and a medical certificate is stamped on its entry. The spring animations and pull-down sheets come from the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator). There's no build step: the files in this repo are the site.
 
 ---
 
@@ -123,6 +123,7 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 | `neon.ts`, `package.json` | What gets deployed to Neon, and the API's packages (not used by the site itself) |
 | `vendor/` | Preact + htm (rendering without a build step, MIT), kept in the repo so the site doesn't depend on a CDN |
 | `icon-*.png`, `apple-touch-icon.png`, `favicon.png` | The app icon: the calendar mark on a dark tile |
+| `assets/fonts/` | Courier Prime, the typewriter face for numbers, dates and labels (SIL Open Font License) |
 
 ## Tests
 
