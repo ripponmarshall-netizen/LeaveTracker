@@ -40,7 +40,7 @@ To check it: sign in as the leave officer, add yourself, then look yourself up f
 
 ### Employment numbers
 
-**JFB**, the two-digit year the member joined, then three more digits: `JFB14027` joined in 2014. It's always exactly five digits after JFB. The app shows JFB in front of the box, so members type only the digits on the number pad, and shows "Joined 2014" on the record. The database refuses any other format.
+**JFB**, the two-digit year the member joined, then three more digits: `JFB14027` joined in 2014. It's always exactly five digits after JFB. The app shows JFB in front of the box, so members type only the digits on the number pad, and shows "Joined 2014" on the record. Civilian staff have **ENO** and four digits instead (the roll writes `ENO/5682`, stored as `ENO5682`): they tap JFB in front of the box to switch it to ENO, and their job title (Secretary, Cook, Attendant, Part-time Cook, Part-time Attendant) takes the place of a rank, with its own allowance. The database refuses any other format.
 
 ### Loading every member at once
 
