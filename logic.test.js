@@ -26,6 +26,14 @@ t("employment numbers: JFB, year joined, number", () => {
   assert.ok(!L.isValidEmpNo("JFB14")); // year but no number
   assert.ok(!L.isValidEmpNo("ABC14027"));
   assert.ok(!L.isValidEmpNo("JFB14;drop"));
+  // Civilian staff: ENO and 4 digits, written ENO/5682 on the roll.
+  assert.equal(L.normaliseEmpNo("ENO/5682"), "ENO5682");
+  assert.equal(L.normaliseEmpNo(" eno 5682"), "ENO5682");
+  assert.ok(L.isValidEmpNo("ENO/5682") && L.isCivilNo("ENO5682") && !L.isCivilNo("14027"));
+  assert.ok(!L.isValidEmpNo("ENO56821") && !L.isValidEmpNo("ENO568") && !L.isValidEmpNo("5682")); // 4 digits alone are a short JFB
+  assert.equal(L.empDigits("ENO5682"), "ENO5682");
+  assert.equal(L.findRank("part time cook").abbr, "Part-time Cook");
+  assert.ok(L.findRank("Secretary").civil && !L.findRank("Sgt").civil);
   assert.equal(L.empDigits("JFB14027"), "14027");
   assert.equal(L.empDigits("14027"), "14027");
   const now = new Date("2026-06-01T12:00:00Z");
@@ -35,6 +43,7 @@ t("employment numbers: JFB, year joined, number", () => {
   assert.equal(L.joinYear("14027", now), 2014); // read as JFB14027
   assert.equal(L.joinYear("1402", now), null);
   assert.equal(L.joinYear("JFB12", now), null);
+  assert.equal(L.joinYear("ENO5682", now), null); // ENO numbers don't say
 });
 
 t("dates", () => {
@@ -185,7 +194,8 @@ t("allowances for many members at once", () => {
 });
 
 t("ranks", () => {
-  assert.deepEqual(L.RANKS.map((r) => r.abbr), ["F/Fr.", "L/Cpl.", "Cpl.", "Sgt.", "D/O.", "Asst. Supt.", "Supt."]);
+  assert.deepEqual(L.RANKS.map((r) => r.abbr), ["F/Fr.", "L/Cpl.", "Cpl.", "Sgt.", "D/O.", "Asst. Supt.", "Supt.",
+    "Secretary", "Cook", "Part-time Cook", "Attendant", "Part-time Attendant"]);
   for (const [typed, abbr] of [["F/Fr.", "F/Fr."], [" ffr ", "F/Fr."], ["Firefighter", "F/Fr."], ["FIREFIGHTER", "F/Fr."],
     ["L/Cpl", "L/Cpl."], ["lance corporal", "L/Cpl."], ["Cpl", "Cpl."], ["corporal", "Cpl."], ["Sgt", "Sgt."], ["Sergeant", "Sgt."], ["D/O", "D/O."], ["District Officer", "D/O."],
     ["Asst. Supt.", "Asst. Supt."], ["Asst Supt", "Asst. Supt."], ["Assistant Superintendent", "Asst. Supt."], ["Supt.", "Supt."], ["superintendent", "Supt."]])
@@ -376,7 +386,7 @@ t("members from a CSV", () => {
   assert.equal(r.problems.length, 4);
   assert.match(r.problems[0], /^Line 4: /);
   assert.match(r.problems[2], /twice/);
-  assert.match(r.problems[3], /^Line 8: rank “Inspector” isn't on the list: F\/Fr\., L\/Cpl\., Cpl\., Sgt\., D\/O\., Asst\. Supt\., Supt\.$/);
+  assert.match(r.problems[3], /^Line 8: rank “Inspector” isn't on the list: F\/Fr\., L\/Cpl\., Cpl\., Sgt\., D\/O\., Asst\. Supt\., Supt\., Secretary, Cook, Part-time Cook, Attendant, Part-time Attendant$/);
   // No heading row: number, name, rank, station.
   const plain = L.membersFromCsv("JFB18007,Damion Campbell,L/Cpl.,Port Antonio");
   assert.equal(plain.add[0].rank, "L/Cpl.");

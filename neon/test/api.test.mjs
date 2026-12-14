@@ -273,6 +273,16 @@ await t("the nominal roll: the list follows it, and a change keeps a member's pl
   for (const e of ["JFB24511", "JFB95125", "JFB16091", "JFB16092", "JFB90186"]) await call("DELETE", `/officer/members/${e}`);
 });
 
+await t("civilian staff: ENO numbers and job titles", async () => {
+  assert.equal((await call("POST", "/officer/members", { emp_no: "ENO/5682", full_name: "Shennel Carpenter", rank: "Secretary", station: "", roll_order: 80 })).status, 200);
+  const m = (await call("GET", "/officer/members/ENO5682")).body.member;
+  assert.equal(m.emp_no, "ENO5682");
+  assert.equal(m.rank, "Secretary");
+  assert.equal((await call("POST", "/officer/members", { emp_no: "ENO568", full_name: "Too Short", rank: "", station: "" })).status, 400);
+  assert.equal((await call("POST", "/officer/import", { members: [{ emp_no: "ENO/1239", full_name: "Javon Thaxter", rank: "part time cook", roll_order: 86 }] })).status, 200);
+  for (const e of ["ENO5682", "ENO1239"]) await call("DELETE", `/officer/members/${e}`);
+});
+
 await t("leave can't count more days than its dates cover, but a backup with such leave still restores", async () => {
   await call("POST", "/officer/members", { emp_no: "JFB11028", full_name: "Garfield McKenzie", rank: "L/Cpl.", station: "" });
   const one = { kind: "sick", start_date: "2026-12-09", end_date: "2026-12-09" };

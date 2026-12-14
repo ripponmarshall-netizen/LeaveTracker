@@ -14,33 +14,43 @@ export const KIND_KEYS = Object.keys(KINDS);
 // Records are kept and shown in Jamaica time (UTC−5 all year, no DST).
 export const TZ = "America/Jamaica";
 
-/* Employment numbers are JFB, the two-digit year the member joined, then
-   three more digits: JFB14027 joined in 2014. The database checks the
-   same pattern (neon/schema.sql). */
+/* Employment numbers. Uniformed members have JFB, the two-digit year they
+   joined, then three more digits: JFB14027 joined in 2014. Civilian staff
+   have ENO and four digits: the roll writes ENO/5682, stored as ENO5682.
+   The database checks the same patterns (neon/schema.sql). */
 export const EMP_PREFIX = "JFB";
-export const EMP_RE = /^JFB[0-9]{5}$/;
+export const CIVIL_PREFIX = "ENO";
+export const EMP_RE = /^(JFB[0-9]{5}|ENO[0-9]{4})$/;
+const JFB_RE = /^JFB[0-9]{5}$/;
 
-/* As typed → as stored: no spaces or dashes, upper case, and JFB added
-   when only the digits were typed ("14027" → "JFB14027"). */
+/* As typed → as stored: no spaces, dashes or slashes, upper case, and JFB
+   added when only the digits were typed ("14027" → "JFB14027",
+   "eno/5682" → "ENO5682"). */
 export function normaliseEmpNo(s) {
   const t = String(s ?? "")
-    .replace(/[\s-]+/g, "")
+    .replace(/[\s/-]+/g, "")
     .toUpperCase();
   return /^[0-9]+$/.test(t) ? EMP_PREFIX + t : t;
 }
 export function isValidEmpNo(s) {
   return EMP_RE.test(normaliseEmpNo(s));
 }
-/* The part after JFB, for a box that shows JFB in front of it. */
+/* Civilian staff (ENO numbers) rather than uniformed members. */
+export function isCivilNo(s) {
+  return normaliseEmpNo(s).startsWith(CIVIL_PREFIX);
+}
+/* The part after JFB, for a box that shows JFB in front of it. An ENO
+   number keeps its ENO, which the box shows in front instead. */
 export function empDigits(s) {
   const n = normaliseEmpNo(s);
   return n.startsWith(EMP_PREFIX) ? n.slice(EMP_PREFIX.length) : n;
 }
 /* The year a member joined, from their number: JFB14027 → 2014, JFB98012 →
-   1998. A two-digit year after this one belongs to the last century. */
+   1998. A two-digit year after this one belongs to the last century. ENO
+   numbers don't say, so they give null. */
 export function joinYear(empNo, now = new Date()) {
   const n = normaliseEmpNo(empNo);
-  if (!EMP_RE.test(n)) return null;
+  if (!JFB_RE.test(n)) return null;
   const yy = +n.slice(3, 5), cur = currentYear(now);
   const y = 2000 + yy;
   return y > cur ? y - 100 : y;
@@ -211,9 +221,9 @@ export function initials(name) {
 
 /* ----- ranks ----- */
 /* The ranks in the Division, lowest first; Supt. is the highest
-   here. `abbr` is what a member's record holds and shows; `id` files each
-   rank's allowance and must never change. To add a rank, add a line in its
-   place. */
+   here. Civilian staff's job titles come after them (`civil`). `abbr` is
+   what a member's record holds and shows; `id` files each rank's or job's
+   allowance and must never change. To add one, add a line in its place. */
 export const RANKS = [
   { id: "ffr", abbr: "F/Fr.", name: "Firefighter" },
   { id: "lcpl", abbr: "L/Cpl.", name: "Lance Corporal" },
@@ -222,6 +232,11 @@ export const RANKS = [
   { id: "do", abbr: "D/O.", name: "District Officer" },
   { id: "asupt", abbr: "Asst. Supt.", name: "Assistant Superintendent" },
   { id: "supt", abbr: "Supt.", name: "Superintendent" },
+  { id: "sec", abbr: "Secretary", name: "Secretary", civil: true },
+  { id: "cook", abbr: "Cook", name: "Cook", civil: true },
+  { id: "ptcook", abbr: "Part-time Cook", name: "Part-time Cook", civil: true },
+  { id: "att", abbr: "Attendant", name: "Attendant", civil: true },
+  { id: "ptatt", abbr: "Part-time Attendant", name: "Part-time Attendant", civil: true },
 ];
 const squash = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 /* Typed or imported text → one of RANKS, or null. Takes the short form or
@@ -407,7 +422,7 @@ export function membersFromCsv(text, existing = []) {
     const rank = rankLabel(get("rank"));
     const roll = get("roll_order");
     let bad = "";
-    if (!isValidEmpNo(emp_no)) bad = `“${get("emp_no")}” isn't JFB and 5 digits.`;
+    if (!isValidEmpNo(emp_no)) bad = `“${get("emp_no")}” isn't JFB and 5 digits, or ENO and 4.`;
     else if (!full_name) bad = "no name.";
     else if (rank && !findRank(rank)) bad = `rank “${rank}” isn't on the list: ${RANKS.map((r) => r.abbr).join(", ")}`;
     else if (full_name.length > 120 || rank.length > 60 || station.length > 60) bad = "a name, rank or station is too long.";

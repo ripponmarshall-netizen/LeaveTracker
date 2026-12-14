@@ -7,9 +7,10 @@
 
 create extension if not exists pgcrypto;
 
--- One row per member. The employment number is the key: JFB + 5 digits.
+-- One row per member. The employment number is the key: JFB + 5 digits,
+-- or ENO + 4 digits for civilian staff.
 create table if not exists members (
-  emp_no     text primary key check (emp_no ~ '^JFB[0-9]{5}$'),
+  emp_no     text primary key check (emp_no ~ '^(JFB[0-9]{5}|ENO[0-9]{4})$'),
   full_name  text not null check (length(btrim(full_name)) between 1 and 120),
   rank       text check (length(rank) <= 60),
   station    text check (length(station) <= 60),
@@ -18,6 +19,10 @@ create table if not exists members (
   -- What members see as "last updated": moved on every change.
   updated_at timestamptz not null default now()
 );
+
+-- v2.6: civilian staff's ENO numbers, for a database made before then.
+alter table members drop constraint if exists members_emp_no_check;
+alter table members add constraint members_emp_no_check check (emp_no ~ '^(JFB[0-9]{5}|ENO[0-9]{4})$');
 
 -- Days allowed per member per year. Null = no allowance of that kind.
 create table if not exists entitlements (

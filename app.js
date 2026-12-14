@@ -32,20 +32,34 @@ const media = (q) => typeof window !== "undefined" && !!window.matchMedia && mat
 const finePointer = () => media("(pointer: fine)");
 
 /* The employment-number box. JFB is printed in front, so members type only
-   the digits, on the number pad. A whole number pasted in works too. */
+   the digits, on the number pad. Civilian staff tap JFB to switch it to ENO
+   and type their 4 digits. A whole number pasted in works too. The value
+   held is the digits, or ENO and the digits. */
 function EmpNoInput({ value, onInput, big, inputRef, id, ...rest }) {
   const own = useRef(null);
   const ref = inputRef || own;
+  const civil = /^ENO/i.test(value || "");
+  const digits = String(value || "").replace(/^ENO/i, "");
+  const prefix = civil ? L.CIVIL_PREFIX : L.EMP_PREFIX;
   return html`<div class=${cx("lt-empwrap", big && "is-big")} onClick=${() => ref.current?.focus()}>
-    <span class="lt-empprefix" aria-hidden="true">${L.EMP_PREFIX}</span>
-    <input id=${id} ref=${ref} class=${cx("lt-input", big ? "lt-empno" : "mono")} value=${value}
+    <button type="button" class="lt-empprefix" title="Tap to switch between JFB and ENO (civilian staff)"
+      aria-label=${civil ? "ENO number (civilian staff). Switch to JFB" : "JFB number. Switch to ENO for civilian staff"}
+      onClick=${(e) => {
+        e.stopPropagation();
+        onInput(civil ? digits : L.CIVIL_PREFIX + digits);
+        ref.current?.focus();
+      }}>${prefix}</button>
+    <input id=${id} ref=${ref} class=${cx("lt-input", big ? "lt-empno" : "mono")} value=${digits}
       onInput=${(e) => {
-        // A pasted "JFB 14027" keeps only the digits. Put the cleaned text
-        // back in the box too: when it matches what's already held, there's
-        // no re-render to do it.
-        const el = e.currentTarget, v = el.value.replace(/^\s*(?:jfb)?[\s-]*/i, "");
+        // A pasted "JFB 14027" or "ENO/5682" keeps only the digits, and an
+        // ENO switches the box over. Put the cleaned text back in the box
+        // too: when it matches what's already held, there's no re-render.
+        const el = e.currentTarget;
+        const m = /^\s*(jfb|eno)?[\s/-]*/i.exec(el.value);
+        const v = el.value.slice(m[0].length);
         if (v !== el.value) el.value = v;
-        onInput(v);
+        const eno = m[1] ? /eno/i.test(m[1]) : civil;
+        onInput(eno ? L.CIVIL_PREFIX + v : v);
       }}
       inputmode=${NUMPAD} autocomplete="off" autocapitalize="characters" spellcheck=${false} maxlength="10" ...${rest} />
   </div>`;
@@ -194,7 +208,7 @@ function LookupView({ onFound }) {
     if (busy) return;
     const n = L.normaliseEmpNo(emp);
     if (!n) return fail("Enter your employment number.");
-    if (!L.isValidEmpNo(n)) return fail("Type the 5 digits after JFB, e.g. 14027.");
+    if (!L.isValidEmpNo(n)) return fail(L.isCivilNo(n) ? "Type the 4 digits after ENO, e.g. 5682." : "Type the 5 digits after JFB, e.g. 14027. Civilian staff: tap JFB to switch to ENO.");
     setBusy(true);
     setError("");
     try {
@@ -218,7 +232,7 @@ function LookupView({ onFound }) {
       <h1 class="lt-hero-title">Check your leave</h1>
       <p>Enter your employment number to see your sick and departmental leave, and when your record was last updated.</p>
       <form onSubmit=${submit} novalidate>
-        <label class="sr-only" for="emp">Employment number, the digits after JFB</label>
+        <label class="sr-only" for="emp">Employment number, the digits after JFB or ENO</label>
         <div ref=${boxRef}>
           <${EmpNoInput} big id="emp" inputRef=${inputRef} value=${emp} placeholder="00000"
             onInput=${(v) => { setEmp(v); if (error) setError(""); }}
@@ -907,7 +921,7 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
   const offList = member?.rank && !L.findRank(member.rank) ? L.rankLabel(member.rank) : "";
   const save = async (e) => {
     e.preventDefault();
-    if (!L.isValidEmpNo(f.emp_no)) return setError("Enter the 5 digits after JFB: the year they joined (2 digits), then their number (e.g. 14027).");
+    if (!L.isValidEmpNo(f.emp_no)) return setError(L.isCivilNo(f.emp_no) ? "Enter the 4 digits after ENO (e.g. 5682)." : "Enter the 5 digits after JFB: the year they joined (2 digits), then their number (e.g. 14027). For civilian staff, tap JFB to switch to ENO.");
     if (!f.full_name.trim()) return setError("Enter their name.");
     if (!L.isValidRoll(f.roll_order)) return setError(`Their place on the roll is a whole number from 1 to ${L.ROLL_MAX}, or leave it blank.`);
     setBusy(true);
@@ -943,7 +957,9 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
     ? `Their leave moves to ${L.normaliseEmpNo(f.emp_no) || "the new number"}. They'll need it to check their record.`
     : joined
       ? `Joined ${joined}.`
-      : "The two digits after JFB are the year they joined.";
+      : L.isCivilNo(f.emp_no)
+        ? "Civilian staff: ENO and 4 digits."
+        : "The two digits after JFB are the year they joined. For civilian staff, tap JFB to switch to ENO.";
   return html`<form onSubmit=${save} novalidate>
     <${Field} label="Employment number" hint=${noHint}>
       <${EmpNoInput} value=${f.emp_no} placeholder="14027" onInput=${(v) => setF((p) => ({ ...p, emp_no: v }))} />
@@ -955,7 +971,12 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
       <${Field} label="Rank" hint=${promoting ? `New rank: saving takes you to their ${L.currentYear()} allowance.` : null}>
         <select class="lt-input" value=${f.rank} onChange=${set("rank")} aria-label="Rank">
           <option value="">No rank</option>
-          ${L.RANKS.map((r) => html`<option key=${r.id} value=${r.abbr}>${r.abbr} (${r.name})</option>`)}
+          <optgroup label="Uniformed">
+            ${L.RANKS.filter((r) => !r.civil).map((r) => html`<option key=${r.id} value=${r.abbr}>${r.abbr} (${r.name})</option>`)}
+          </optgroup>
+          <optgroup label="Civilian staff">
+            ${L.RANKS.filter((r) => r.civil).map((r) => html`<option key=${r.id} value=${r.abbr}>${r.abbr}</option>`)}
+          </optgroup>
           ${offList && html`<option value=${offList}>${offList} (not on the list)</option>`}
         </select>
       <//>
@@ -1195,7 +1216,7 @@ function RankAllowances({ members, table, onClose, onSaved }) {
   const moved = people(follow.rows);
   return html`<${Modal} label="Rank allowances" maxWidth=${480} onClose=${onClose}>
     ${(close) => html`
-      <${ModalHead} title="Rank allowances" sub="Days a year for each rank. New members and promotions are offered these." onClose=${close} />
+      <${ModalHead} title="Rank allowances" sub="Days a year for each rank and civilian job. New members and promotions are offered these." onClose=${close} />
       <form onSubmit=${save} novalidate>
         <div class="lt-ranktable" style=${{ "--n": KIND_LIST.length }}>
           <span />

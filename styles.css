@@ -684,7 +684,13 @@ input.lt-switch:checked::before {
 .lt-empprefix {
   display: flex;
   align-items: center;
-  padding-left: 14px;
+  margin: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  padding: 0 0 0 14px;
   font-size: 16px;
   font-weight: 500;
   color: var(--ink-faint);

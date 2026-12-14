@@ -138,7 +138,7 @@ const year = (y) => {
 };
 const empNo = (s) => {
   const n = normaliseEmpNo(s);
-  if (!isValidEmpNo(n)) throw bad("Employment numbers are JFB and 5 digits.");
+  if (!isValidEmpNo(n)) throw bad("Employment numbers are JFB and 5 digits, or ENO and 4 for civilian staff.");
   return n;
 };
 const idOf = (id) => (/^[A-Za-z0-9_-]{1,40}$/.test(String(id || "")) ? String(id) : randomUUID().replace(/-/g, "").slice(0, 20));
