@@ -26,6 +26,14 @@ t("employment numbers: JFB, year joined, number", () => {
   assert.ok(!L.isValidEmpNo("JFB14")); // year but no number
   assert.ok(!L.isValidEmpNo("ABC14027"));
   assert.ok(!L.isValidEmpNo("JFB14;drop"));
+  // Civilian staff: ENO and 4 digits, written ENO/5682 on the roll.
+  assert.equal(L.normaliseEmpNo("ENO/5682"), "ENO5682");
+  assert.equal(L.normaliseEmpNo(" eno 5682"), "ENO5682");
+  assert.ok(L.isValidEmpNo("ENO/5682") && L.isCivilNo("ENO5682") && !L.isCivilNo("14027"));
+  assert.ok(!L.isValidEmpNo("ENO56821") && !L.isValidEmpNo("ENO568") && !L.isValidEmpNo("5682")); // 4 digits alone are a short JFB
+  assert.equal(L.empDigits("ENO5682"), "ENO5682");
+  assert.equal(L.findRank("part time cook").abbr, "Part-time Cook");
+  assert.ok(L.findRank("Secretary").civil && !L.findRank("Sgt").civil);
   assert.equal(L.empDigits("JFB14027"), "14027");
   assert.equal(L.empDigits("14027"), "14027");
   const now = new Date("2026-06-01T12:00:00Z");
@@ -35,6 +43,7 @@ t("employment numbers: JFB, year joined, number", () => {
   assert.equal(L.joinYear("14027", now), 2014); // read as JFB14027
   assert.equal(L.joinYear("1402", now), null);
   assert.equal(L.joinYear("JFB12", now), null);
+  assert.equal(L.joinYear("ENO5682", now), null); // ENO numbers don't say
 });
 
 t("dates", () => {
@@ -185,7 +194,8 @@ t("allowances for many members at once", () => {
 });
 
 t("ranks", () => {
-  assert.deepEqual(L.RANKS.map((r) => r.abbr), ["F/Fr.", "L/Cpl.", "Cpl.", "Sgt.", "D/O.", "Asst. Supt.", "Supt."]);
+  assert.deepEqual(L.RANKS.map((r) => r.abbr), ["F/Fr.", "L/Cpl.", "Cpl.", "Sgt.", "D/O.", "Asst. Supt.", "Supt.",
+    "Secretary", "Cook", "Part-time Cook", "Attendant", "Part-time Attendant"]);
   for (const [typed, abbr] of [["F/Fr.", "F/Fr."], [" ffr ", "F/Fr."], ["Firefighter", "F/Fr."], ["FIREFIGHTER", "F/Fr."],
     ["L/Cpl", "L/Cpl."], ["lance corporal", "L/Cpl."], ["Cpl", "Cpl."], ["corporal", "Cpl."], ["Sgt", "Sgt."], ["Sergeant", "Sgt."], ["D/O", "D/O."], ["District Officer", "D/O."],
     ["Asst. Supt.", "Asst. Supt."], ["Asst Supt", "Asst. Supt."], ["Assistant Superintendent", "Asst. Supt."], ["Supt.", "Supt."], ["superintendent", "Supt."]])
@@ -297,6 +307,55 @@ t("checking a leave entry", () => {
   assert.match(L.checkEntry({ ...ok, days: 0 }), /more than 0/);
   assert.match(L.checkEntry({ ...ok, days: 1.3 }), /half days/);
   assert.equal(L.checkEntry({ ...ok, days: 2.5 }), "");
+  // No more days than the dates cover (a one-day spell can't count 10 days)...
+  assert.match(L.checkEntry({ ...ok, days: 4 }), /cover 3 days/);
+  assert.match(L.checkEntry({ ...ok, end_date: "2026-03-05", days: 10 }), /cover 1 day, so no more than 1/);
+  // ...but leave already saved that way can still be restored from a backup.
+  assert.equal(L.checkEntry({ ...ok, days: 4 }, { span: false }), "");
+});
+
+t("overlapping leave", () => {
+  const have = [
+    { id: "a", kind: "sick", start_date: "2026-12-03", end_date: "2026-12-07", days: 3 },
+    { id: "b", kind: "departmental", start_date: "2026-12-20", end_date: "2026-12-20", days: 1 },
+  ];
+  assert.equal(L.overlapping(have, { start_date: "2026-12-07", end_date: "2026-12-07" })?.id, "a");
+  assert.equal(L.overlapping(have, { start_date: "2026-12-01", end_date: "2026-12-03" })?.id, "a");
+  assert.equal(L.overlapping(have, { start_date: "2026-12-19", end_date: "2026-12-21" })?.id, "b");
+  assert.equal(L.overlapping(have, { start_date: "2026-12-08", end_date: "2026-12-19" }), null);
+  assert.equal(L.overlapping(have, { start_date: "2026-12-04", end_date: "2026-12-05" }, "a"), null, "an entry doesn't clash with itself");
+  assert.equal(L.overlapping([], { start_date: "2026-12-04", end_date: "2026-12-05" }), null);
+});
+
+t("the nominal roll's order", () => {
+  assert.equal(L.rollOrNull("43"), 43);
+  assert.equal(L.rollOrNull(" 1 "), 1);
+  assert.equal(L.rollOrNull(""), null);
+  assert.equal(L.rollOrNull(null), null);
+  assert.equal(L.rollOrNull("0"), null);
+  assert.equal(L.rollOrNull("2.5"), null);
+  assert.equal(L.rollOrNull("10000"), null);
+  assert.ok(L.isValidRoll("") && L.isValidRoll(null) && L.isValidRoll("79"));
+  assert.ok(!L.isValidRoll("x") && !L.isValidRoll("-1") && !L.isValidRoll("1.5"));
+  const list = [
+    { full_name: "Zed", roll_order: null },
+    { full_name: "Rippon Marshall", roll_order: 43 },
+    { full_name: "Andrew Wildman", roll_order: 1 },
+    { full_name: "Abe", roll_order: null },
+    { full_name: "Roydel Weir", roll_order: 14 },
+  ];
+  // The usual order: down the roll, then anyone not on it, A–Z.
+  assert.equal(L.sortMembers(list).map((m) => m.full_name).join(), "Andrew Wildman,Roydel Weir,Rippon Marshall,Abe,Zed");
+  assert.equal(L.sortMembers(list, "roll", -1).map((m) => m.full_name).join(), "Rippon Marshall,Roydel Weir,Andrew Wildman,Abe,Zed");
+  assert.equal(L.logText.memberChanged(
+    { emp_no: "JFB1", full_name: "A", rank: "", station: "", active: true, roll_order: null },
+    { emp_no: "JFB1", full_name: "A", rank: "", station: "", active: true, roll_order: 12 }), "Changed details: place on the roll – → 12");
+  // A roll column in an import, found by its heading.
+  const r = L.membersFromCsv("No.,JFB No.,Name,Rank\n1,95125,Andrew Wildman,Superintendent\n43,16091,Rippon Marshall,Lance Corporal\nx,11009,Cornell Bryan,L/Cpl.\n");
+  assert.deepEqual(r.add.map((m) => [m.emp_no, m.roll_order]), [["JFB95125", 1], ["JFB16091", 43]]);
+  assert.match(r.problems[0], /Line 4: place on the roll “x”/);
+  // Without headings there's no roll column.
+  assert.equal(L.membersFromCsv("JFB14027,Kerry Brown,F/Fr.,Port Antonio").add[0].roll_order, null);
 });
 
 t("reading CSV and pasted rows", () => {
@@ -319,15 +378,15 @@ t("members from a CSV", () => {
   ].join("\n");
   const r = L.membersFromCsv(csv, ["JFB12034"]);
   assert.deepEqual(r.add, [
-    { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "F/Fr.", station: "Port Antonio", active: true },
-    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "D/O.", station: "Buff Bay", active: true },
-    { emp_no: "JFB19002", full_name: "No Rank", rank: "", station: "Buff Bay", active: true },
+    { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "F/Fr.", station: "Port Antonio", active: true, roll_order: null },
+    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "D/O.", station: "Buff Bay", active: true, roll_order: null },
+    { emp_no: "JFB19002", full_name: "No Rank", rank: "", station: "Buff Bay", active: true, roll_order: null },
   ]);
   assert.equal(r.skipped, 1);
   assert.equal(r.problems.length, 4);
   assert.match(r.problems[0], /^Line 4: /);
   assert.match(r.problems[2], /twice/);
-  assert.match(r.problems[3], /^Line 8: rank “Inspector” isn't on the list: F\/Fr\., L\/Cpl\., Cpl\., Sgt\., D\/O\., Asst\. Supt\., Supt\.$/);
+  assert.match(r.problems[3], /^Line 8: rank “Inspector” isn't on the list: F\/Fr\., L\/Cpl\., Cpl\., Sgt\., D\/O\., Asst\. Supt\., Supt\., Secretary, Cook, Part-time Cook, Attendant, Part-time Attendant$/);
   // No heading row: number, name, rank, station.
   const plain = L.membersFromCsv("JFB18007,Damion Campbell,L/Cpl.,Port Antonio");
   assert.equal(plain.add[0].rank, "L/Cpl.");

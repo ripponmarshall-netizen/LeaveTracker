@@ -5,7 +5,7 @@ A small web app for tracking **sick** and **departmental leave** in the Portland
 - **Members** type their employment number (JFB and the digits after it) and see their own record: days allowed, taken and left for each kind of leave, every spell of leave with its dates, and **the date and time the record was last updated**. On a shared computer the number isn't remembered unless they switch **Remember my number** on.
 - **The leave officer** (one account) signs in to add members, set each year's allowances and record leave. Every change moves the "updated" date the member sees.
 
-The look is a station logbook, kept tidy, in dark and light themes: neutral surfaces with hairline edges, and colour kept for meaning only (red for sick leave, blue for departmental, amber for over or out of date, green for up to date). There's no logo or crest; the mark is a plain calendar. Prose is in the system sans; anything that is part of the record (numbers, dates, the employment number, form labels) is typed in Courier Prime. The main button on each screen is a typewriter key that presses down onto its shelf, the employment number is typed onto five blanks, leave rows are ruled like a ledger, and a medical certificate is stamped on its entry. The spring animations and pull-down sheets come from the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator). There's no build step: the files in this repo are the site.
+The look is a station logbook, kept tidy, in dark and light themes: neutral surfaces with hairline edges, and colour kept for meaning only (red for sick leave, blue for departmental, amber for over or out of date, green for up to date). There's no logo or crest; the mark is a plain calendar. Prose is in the system sans; anything that is part of the record (numbers, dates, the employment number, form labels) is typed in Courier Prime. The main button on each screen is a typewriter key that presses down onto its shelf, the employment number is typed onto blanks (five after JFB, four after ENO; JFB sits on a dotted line because a tap changes it), leave rows are ruled like a ledger, and a medical certificate is stamped on its entry. The spring animations and pull-down sheets come from the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator). There's no build step: the files in this repo are the site.
 
 ---
 
@@ -40,11 +40,15 @@ To check it: sign in as the leave officer, add yourself, then look yourself up f
 
 ### Employment numbers
 
-**JFB**, the two-digit year the member joined, then three more digits: `JFB14027` joined in 2014. It's always exactly five digits after JFB. The app shows JFB in front of the box, so members type only the digits on the number pad, and shows "Joined 2014" on the record. The database refuses any other format.
+**JFB**, the two-digit year the member joined, then three more digits: `JFB14027` joined in 2014. It's always exactly five digits after JFB. The app shows JFB in front of the box, so members type only the digits on the number pad, and shows "Joined 2014" on the record. Civilian staff have **ENO** and four digits instead (the roll writes `ENO/5682`, stored as `ENO5682`): they tap JFB in front of the box to switch it to ENO, and their job title (Secretary, Cook, Attendant, Part-time Cook, Part-time Attendant) takes the place of a rank, with its own allowance. The database refuses any other format.
 
 ### Loading every member at once
 
-Leave officer → **Import members** → choose a CSV file, or copy the rows from a spreadsheet (Numbers, Excel, Google Sheets) and paste them. Columns: employment number, full name, rank, station; a heading row is fine, and with headings the columns can be in any order. Ranks can be short (`F/Fr.`) or in full (`Firefighter`); a line with any other rank is listed as a problem and not added. It shows what it will add, who's already there and any lines it can't read, before anything is saved.
+Leave officer → **Import members** → choose a CSV file, or copy the rows from a spreadsheet (Numbers, Excel, Google Sheets) and paste them. Columns: employment number, full name, rank, station; a heading row is fine, and with headings the columns can be in any order. With headings, a **No.** (or **Roll**) column sets each member's place on the nominal roll. Ranks can be short (`F/Fr.`) or in full (`Firefighter`); a line with any other rank is listed as a problem and not added. It shows what it will add, who's already there and any lines it can't read, before anything is saved.
+
+### The nominal roll's order
+
+The officer's list follows the Division's nominal roll: No. 1 (the Superintendent) at the top, down to the newest firefighter. Each member's place is under **Details** → **Place on the nominal roll**; anyone without one comes after, A–Z. On a computer, the **No.** column heading puts the list back in roll order after sorting by another column. When the roll changes (promotions, transfers, a new intake), update the places under Details, or set them all at once in the Neon SQL Editor.
 
 ### Ranks
 
@@ -87,7 +91,8 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 ## How the numbers work
 
 - **Leave counts toward the year it starts in.** A spell from 30 Dec to 2 Jan counts in full in the earlier year.
-- **Days** fill in as calendar days, first and last day both counted (5–7 March is 3 days). The officer can type a different number, in whole or half days, for days that don't count or half days.
+- **Days** fill in as calendar days, first and last day both counted (5–7 March is 3 days). The officer can type a smaller number, in whole or half days, for days that don't count or half days, but never more days than the dates cover. Leave saved that way before v2.6 is kept (and restores from a backup), but has to be put right before it can be edited.
+- **Overlapping leave:** saving leave on days the member already has leave asks first, since it's usually the same leave entered twice.
 - **Two kinds of leave:** sick (red) and departmental (blue), each with its own allowance per year.
 - **Left = allowed − taken.** If no allowance of a kind is set for a year, the member sees days taken and "No allowance set" for that kind. Over the allowance shows in amber.
 - **Updated** is the last time anything about that person changed: details, an allowance, a leave entry, or a leave entry being deleted. It's shown in Jamaica time. After 45 days without a change the dot turns amber and says recent leave may not be on it yet.

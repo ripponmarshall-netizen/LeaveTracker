@@ -748,7 +748,9 @@ input.lt-switch:checked::before {
 .lt-empprefix {
   display: flex;
   align-items: center;
-  padding-left: 14px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  padding: 0 0 0 14px;
   font-size: 16px;
   font-weight: 500;
   color: var(--ink-faint);
@@ -767,6 +769,22 @@ input.lt-switch:checked::before {
 .lt-empprefix {
   font-family: var(--type);
   font-weight: 700;
+  /* JFB can be changed to ENO for civilian staff: dotted, like the part
+     of a printed form you may alter. */
+  text-decoration: underline dotted 1.5px;
+  text-decoration-color: color-mix(in oklab, var(--ink-faint) 60%, transparent);
+  text-underline-offset: 5px;
+  border-radius: 4px;
+  transition: color 0.18s ease;
+}
+.lt-empprefix:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+@media (hover: hover) {
+  .lt-empprefix:hover {
+    color: var(--ink-dim);
+  }
 }
 /* The big one on the lookup: JFB, then five blanks to type onto. No box:
    the blanks are the field. The input itself lies over them, unseen. */
@@ -784,11 +802,18 @@ input.lt-switch:checked::before {
   box-shadow: none;
 }
 .lt-empwrap.is-big .lt-empprefix {
-  padding: 0 0 9px;
+  /* Above the unseen input, so a tap reaches it. Its rule sits on the
+     same line as the blanks, dotted where theirs are solid. */
+  position: relative;
+  z-index: 1;
+  padding: 0 0 7px;
   font-size: 30px;
   line-height: 1;
   letter-spacing: 0.02em;
   color: var(--ink-faint);
+  text-decoration: none;
+  border-bottom: 2px dotted color-mix(in oklab, var(--ink-faint) 70%, transparent);
+  border-radius: 0;
 }
 .lt-slots {
   display: flex;
@@ -2161,8 +2186,9 @@ button.lt-entry:active {
     opacity: 0;
     transition: opacity 0.15s ease;
   }
-  .lt-th.is-name {
-    grid-column: span 2;
+  /* "No." (the nominal roll) sits over the avatars. */
+  .lt-th.is-roll span {
+    overflow: visible;
   }
   .lt-th.is-num {
     justify-content: center;
