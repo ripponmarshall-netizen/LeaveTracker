@@ -12,7 +12,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import pg from "pg";
 import { attachDatabasePool } from "@neon/functions";
-import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText } from "../logic.js";
+import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText, rollOrNull, isValidRoll, ROLL_MAX } from "../logic.js";
 
 // Dates stay as "2026-03-05", not JS Dates; numeric columns come back as numbers.
 pg.types.setTypeParser(1082, (v) => v);
@@ -60,8 +60,9 @@ async function tx(fn) {
 const touch = (c, emp) => c.query("update members set updated_at = now() where emp_no = $1", [emp]);
 
 /* ------------------------------------------------------- the change log */
-/* The table and the members' fixed ids came in v2.4. A database set up
-   before then gets them here, once per start, so there's nothing to run by
+/* The table and the members' fixed ids came in v2.4, and each member's
+   place on the nominal roll in v2.6. A database set up before then gets
+   them here, once per start, so there's nothing to run by
    hand (neon/schema.sql has the same). Checked first, so the ALTER only
    ever runs on a database that needs it. */
 const LOG_SCHEMA = `
@@ -71,13 +72,16 @@ const LOG_SCHEMA = `
     id bigint generated always as identity primary key, at timestamptz not null default now(),
     officer text not null, member_uid uuid, emp_no text, member_name text,
     action text not null, summary text not null);
-  create index if not exists change_log_member on change_log (member_uid, id);`;
+  create index if not exists change_log_member on change_log (member_uid, id);
+  alter table members add column if not exists roll_order int check (roll_order between 1 and ${ROLL_MAX});`;
 let schemaP = null;
 const ensureLog = () => (schemaP ??= (async () => {
   const { rows: [r] } = await pool.query(`select to_regclass('change_log') is not null as log,
     exists (select 1 from information_schema.columns
-            where table_schema = current_schema() and table_name = 'members' and column_name = 'uid') as uid`);
-  if (!r.log || !r.uid) await pool.query(LOG_SCHEMA);
+            where table_schema = current_schema() and table_name = 'members' and column_name = 'uid') as uid,
+    exists (select 1 from information_schema.columns
+            where table_schema = current_schema() and table_name = 'members' and column_name = 'roll_order') as roll`);
+  if (!r.log || !r.uid || !r.roll) await pool.query(LOG_SCHEMA);
 })().catch((e) => {
   schemaP = null;
   console.error(e);
@@ -95,7 +99,7 @@ async function logChange(t, officer, m, action, summary) {
 }
 /* The member to change, locked for the rest of the transaction. */
 async function lockMember(t, emp) {
-  const { rows: [m] } = await t.query("select uid, emp_no, full_name, rank, station, active from members where emp_no = $1 for update", [emp]);
+  const { rows: [m] } = await t.query("select uid, emp_no, full_name, rank, station, active, roll_order from members where emp_no = $1 for update", [emp]);
   if (!m) throw new Problem(404, "That member no longer exists. Reload the list.");
   return m;
 }
@@ -105,14 +109,19 @@ const text = (v, max, what) => {
   if (s.length > max) throw bad(`${what} is too long.`);
   return s;
 };
+/* `roll_order` is undefined when the request doesn't mention it (an older
+   copy of the app): a change then keeps their place on the roll. */
 function details(f) {
   const full_name = text(f?.full_name, 120, "The name");
   if (!full_name) throw bad("Enter their name.");
+  const hasRoll = f != null && Object.prototype.hasOwnProperty.call(f, "roll_order");
+  if (hasRoll && !isValidRoll(f.roll_order)) throw bad(`The place on the roll is a whole number from 1 to ${ROLL_MAX}, or blank.`);
   return {
     full_name,
     rank: text(f?.rank, 60, "The rank") || null,
     station: text(f?.station, 60, "The station") || null,
     active: f?.active !== false,
+    roll_order: hasRoll ? rollOrNull(f.roll_order) : undefined,
   };
 }
 const dayOrNull = (v) => {
@@ -129,11 +138,13 @@ const year = (y) => {
 };
 const empNo = (s) => {
   const n = normaliseEmpNo(s);
-  if (!isValidEmpNo(n)) throw bad("Employment numbers are JFB and 5 digits.");
+  if (!isValidEmpNo(n)) throw bad("Employment numbers are JFB and 5 digits, or ENO and 4 for civilian staff.");
   return n;
 };
 const idOf = (id) => (/^[A-Za-z0-9_-]{1,40}$/.test(String(id || "")) ? String(id) : randomUUID().replace(/-/g, "").slice(0, 20));
-function entry(e) {
+/* `span: false` (import and restore) accepts leave already saved whose days
+   don't fit its dates; anything typed now must fit. */
+function entry(e, { span = true } = {}) {
   const row = {
     kind: e?.kind,
     start_date: e?.start_date,
@@ -142,7 +153,7 @@ function entry(e) {
     certified: e?.kind === "sick" && !!e?.certified,
     note: text(e?.note, 500, "The note") || null,
   };
-  const why = checkEntry(row);
+  const why = checkEntry(row, { span });
   if (why) throw bad(why);
   return row;
 }
@@ -172,7 +183,7 @@ async function putEntry(c, emp, id, e) {
 
 /* Members as the app shapes them: allowances and leave as lists. */
 const MEMBER_SQL = `
-  select m.emp_no, m.full_name, m.rank, m.station, m.active, m.created_at, m.updated_at,
+  select m.emp_no, m.full_name, m.rank, m.station, m.active, m.roll_order, m.created_at, m.updated_at,
     coalesce((select json_agg(json_build_object('year', e.year, ${COLS.map((col) => `'${col}', e.${col}`).join(", ")}) order by e.year desc)
               from entitlements e where e.emp_no = m.emp_no), '[]') as entitlements,
     coalesce((select json_agg(json_build_object('id', x.id, 'kind', x.kind, 'start_date', x.start_date, 'end_date', x.end_date,
@@ -280,7 +291,8 @@ app.use("/officer/*", async (c, next) => {
 app.get("/officer/me", (c) => c.json({ email: c.get("officer") }));
 
 app.get("/officer/members", async (c) => {
-  const { rows } = await pool.query(`${MEMBER_SQL} order by m.full_name`);
+  // The nominal roll's order; anyone not on it after, A–Z.
+  const { rows } = await pool.query(`${MEMBER_SQL} order by m.roll_order nulls last, m.full_name`);
   return c.json({ members: rows });
 });
 app.get("/officer/members/:emp", async (c) => c.json({ member: await member(pool, empNo(c.req.param("emp"))) }));
@@ -295,14 +307,16 @@ app.post("/officer/members", async (c) => {
   await tx(async (t) => {
     if (!original) {
       const { rows: [m] } = await t.query(
-        "insert into members (emp_no, full_name, rank, station, active) values ($1, $2, $3, $4, $5) returning uid, emp_no, full_name, rank, station",
-        [emp, d.full_name, d.rank, d.station, d.active]);
+        "insert into members (emp_no, full_name, rank, station, active, roll_order) values ($1, $2, $3, $4, $5, $6) returning uid, emp_no, full_name, rank, station",
+        [emp, d.full_name, d.rank, d.station, d.active, d.roll_order ?? null]);
       await logChange(t, who, m, "member.add", logText.memberAdded(m));
     } else {
       const before = await lockMember(t, original);
       const { rows: [m] } = await t.query(
-        "update members set emp_no = $1, full_name = $2, rank = $3, station = $4, active = $5, updated_at = now() where emp_no = $6 returning uid, emp_no, full_name, rank, station, active",
-        [emp, d.full_name, d.rank, d.station, d.active, original]);
+        `update members set emp_no = $1, full_name = $2, rank = $3, station = $4, active = $5,
+           roll_order = case when $7 then $8::int else roll_order end, updated_at = now()
+         where emp_no = $6 returning uid, emp_no, full_name, rank, station, active, roll_order`,
+        [emp, d.full_name, d.rank, d.station, d.active, original, d.roll_order !== undefined, d.roll_order ?? null]);
       await logChange(t, who, m, "member.edit", logText.memberChanged(before, m));
     }
   });
@@ -386,14 +400,14 @@ app.post("/officer/import", async (c) => {
       const emp = empNo(m.emp_no);
       const d = details(m);
       const { rows: [added] } = await t.query(
-        "insert into members (emp_no, full_name, rank, station, active) values ($1, $2, $3, $4, $5) returning uid, emp_no, full_name, rank, station",
-        [emp, d.full_name, d.rank, d.station, d.active]).catch((e) => {
+        "insert into members (emp_no, full_name, rank, station, active, roll_order) values ($1, $2, $3, $4, $5, $6) returning uid, emp_no, full_name, rank, station",
+        [emp, d.full_name, d.rank, d.station, d.active, d.roll_order ?? null]).catch((e) => {
         if (e.code === "23505") throw new Problem(409, `Nobody added: ${emp} is already in use. Reload the list and import again; members already here are skipped.`);
         throw e;
       });
       const ents = m.entitlements || [], leave = m.entries || [];
       for (const a of ents) await putAllowance(t, emp, year(a.year), allowance(a));
-      for (const e of leave) await putEntry(t, emp, idOf(e.id), entry(e));
+      for (const e of leave) await putEntry(t, emp, idOf(e.id), entry(e, { span: false }));
       await logChange(t, who, added, "member.import", logText.memberImported(added, ents.length, leave.length));
     }
   });

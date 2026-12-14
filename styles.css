@@ -684,7 +684,9 @@ input.lt-switch:checked::before {
 .lt-empprefix {
   display: flex;
   align-items: center;
-  padding-left: 14px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  padding: 0 0 0 14px;
   font-size: 16px;
   font-weight: 500;
   color: var(--ink-faint);
@@ -2003,8 +2005,9 @@ button.lt-entry:active {
     opacity: 0;
     transition: opacity 0.15s ease;
   }
-  .lt-th.is-name {
-    grid-column: span 2;
+  /* "No." (the nominal roll) sits over the avatars. */
+  .lt-th.is-roll span {
+    overflow: visible;
   }
   .lt-th.is-num {
     justify-content: center;
