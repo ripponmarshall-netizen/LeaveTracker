@@ -41,14 +41,25 @@ function EmpNoInput({ value, onInput, big, inputRef, id, ...rest }) {
   const civil = /^ENO/i.test(value || "");
   const digits = String(value || "").replace(/^ENO/i, "");
   const prefix = civil ? L.CIVIL_PREFIX : L.EMP_PREFIX;
+  const toggle = () => {
+    onInput(civil ? digits : L.CIVIL_PREFIX + digits);
+    ref.current?.focus();
+  };
   return html`<div class=${cx("lt-empwrap", big && "is-big")} onClick=${() => ref.current?.focus()}>
-    <button type="button" class="lt-empprefix" title="Tap to switch between JFB and ENO (civilian staff)"
+    <span role="button" tabindex="0" class="lt-empprefix" title="Tap to switch between JFB and ENO (civilian staff)"
       aria-label=${civil ? "ENO number (civilian staff). Switch to JFB" : "JFB number. Switch to ENO for civilian staff"}
       onClick=${(e) => {
+        // A span, not a button: inside a field's label a button would take
+        // the label from the number box.
+        e.preventDefault();
         e.stopPropagation();
-        onInput(civil ? digits : L.CIVIL_PREFIX + digits);
-        ref.current?.focus();
-      }}>${prefix}</button>
+        toggle();
+      }}
+      onKeyDown=${(e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        toggle();
+      }}>${prefix}</span>
     <input id=${id} ref=${ref} class=${cx("lt-input", big ? "lt-empno" : "mono")} value=${digits}
       onInput=${(e) => {
         // A pasted "JFB 14027" or "ENO/5682" keeps only the digits, and an
