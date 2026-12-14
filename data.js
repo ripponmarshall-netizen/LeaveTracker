@@ -3,7 +3,7 @@
    Tracker API, a Neon Function next to the Postgres database (neon/api.mjs).
    Without it the app runs a demo on this device only (made-up members, kept
    in localStorage), so it can be tried before Neon is set up. */
-import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear, logText } from "./logic.js";
+import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear, logText, rollOrNull, sortMembers } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
 const API = String(cfg.api || "").replace(/\/+$/, "");
@@ -33,6 +33,7 @@ function shape(row) {
     rank: row.rank || "",
     station: row.station || "",
     active: row.active !== false,
+    roll_order: rollOrNull(row.roll_order),
     updated_at: asISO(row.updated_at),
     // An allowance left unset stays null ("No allowance set"), not 0.
     entitlements: asList(row.entitlements, "year").map((e) => {
@@ -68,6 +69,7 @@ const detailFields = (f) => ({
   rank: String(f.rank || "").trim() || null,
   station: String(f.station || "").trim() || null,
   active: f.active !== false,
+  roll_order: rollOrNull(f.roll_order),
 });
 const newId = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Math.random()).slice(2) + Date.now()).slice(0, 20);
 const safeId = (id) => (/^[A-Za-z0-9_-]{1,40}$/.test(String(id || "")) ? String(id) : newId());
@@ -238,7 +240,7 @@ function seed() {
   const e = (kind, a, b, days, certified = false, note = "") => ({ id: uid(), kind, start_date: a, end_date: b, days, certified, note });
   const ent = (year, sick_days, dept_days) => ({ year, sick_days, dept_days });
   return [
-    { emp_no: "JFB12034", full_name: "Kerry-Ann Brown", rank: "F/Fr.", station: "Port Antonio", updated_at: ago(2),
+    { emp_no: "JFB12034", full_name: "Kerry-Ann Brown", rank: "F/Fr.", roll_order: 4, station: "Port Antonio", updated_at: ago(2),
       entitlements: [ent(y, 10, 20), ent(y - 1, 10, 20)],
       entries: [
         e("sick", d(y, 2, 9), d(y, 2, 11), 3, true, "Medical certificate received."),
@@ -248,15 +250,15 @@ function seed() {
         e("sick", d(y - 1, 6, 16), d(y - 1, 6, 19), 4, true),
         e("departmental", d(y - 1, 8, 4), d(y - 1, 8, 22), 15),
       ] },
-    { emp_no: "JFB19015", full_name: "Damion Campbell", rank: "L/Cpl.", station: "Port Antonio", updated_at: ago(9),
+    { emp_no: "JFB19015", full_name: "Damion Campbell", rank: "L/Cpl.", roll_order: 3, station: "Port Antonio", updated_at: ago(9),
       entitlements: [ent(y, 10, 20)],
       entries: [e("departmental", d(y, 7, 6), d(y, 7, 24), 15), e("sick", d(y, 3, 17), d(y, 3, 17), 0.5, false, "Half day.")] },
-    { emp_no: "JFB21056", full_name: "Tashana Williams", rank: "F/Fr.", station: "Buff Bay", updated_at: ago(60),
+    { emp_no: "JFB21056", full_name: "Tashana Williams", rank: "F/Fr.", roll_order: 5, station: "Buff Bay", updated_at: ago(60),
       entitlements: [ent(y, 10, null)],
       entries: [e("sick", d(y, 1, 12), d(y, 1, 20), 9, true), e("sick", d(y, 5, 4), d(y, 5, 6), 3, true)] },
-    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "D/O.", station: "Buff Bay", updated_at: ago(0),
+    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "D/O.", roll_order: 1, station: "Buff Bay", updated_at: ago(0),
       entitlements: [ent(y, 10, 24)], entries: [] },
-    { emp_no: "JFB05102", full_name: "Shanique Reid", rank: "Sgt.", station: "Port Antonio", updated_at: ago(21),
+    { emp_no: "JFB05102", full_name: "Shanique Reid", rank: "Sgt.", roll_order: 2, station: "Port Antonio", updated_at: ago(21),
       entitlements: [ent(y, 10, 24)],
       entries: [
         e("departmental", d(y, 12, 1), d(y, 12, 12), 10, false, "Approved by the Divisional Officer."),
@@ -345,9 +347,7 @@ const demoBackend = {
   },
   async listMembers() {
     await wait(300);
-    return load()
-      .map(shape)
-      .sort((a, b) => a.full_name.localeCompare(b.full_name));
+    return sortMembers(load().map(shape), "roll");
   },
   async getMember(empNo) {
     return shape(load().find((x) => x.emp_no === empNo) || null);

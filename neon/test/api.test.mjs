@@ -12,8 +12,9 @@ await admin.connect();
 await admin.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log cascade");
 await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
 await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8")); // runs twice safely
-// As a database from before v2.4: no change log, no fixed member ids. The API adds them itself.
-await admin.query("drop table change_log; alter table members drop column uid");
+// As a database from before v2.4: no change log, no fixed member ids, no
+// place on the nominal roll (v2.6). The API adds them itself.
+await admin.query("drop table change_log; alter table members drop column uid, drop column roll_order");
 await admin.query("insert into officers (email, pass_hash) values ('officer@example.com', crypt('secret123', gen_salt('bf', 4)))");
 
 const { default: app } = await import("../api.mjs");
@@ -242,6 +243,46 @@ await t("the change log: who changed whose leave, and when", async () => {
   const p2 = (await call("GET", `/officer/log?limit=3&before=${p1.entries[2].id}`)).body;
   assert.ok(p2.entries[0].id < p1.entries[2].id);
   assert.deepEqual([...p1.entries, ...p2.entries].map((x) => x.id), (await call("GET", "/officer/log?limit=6")).body.entries.map((x) => x.id));
+});
+
+await t("the nominal roll: the list follows it, and a change keeps a member's place", async () => {
+  const add = (emp_no, full_name, roll_order) => call("POST", "/officer/members", { emp_no, full_name, rank: "F/Fr.", station: "", roll_order });
+  assert.equal((await add("JFB24511", "Simoya McGann", 79)).status, 200);
+  assert.equal((await add("JFB95125", "Andrew Wildman", "1")).status, 200);
+  assert.equal((await add("JFB16091", "Rippon Marshall", 43)).status, 200);
+  assert.equal((await add("JFB16092", "Not On Roll", "")).status, 200);
+  assert.equal((await add("JFB16093", "Bad Place", "2.5")).status, 400);
+  assert.equal((await add("JFB16093", "Bad Place", 0)).status, 400);
+  const order = async () => (await call("GET", "/officer/members")).body.members.map((m) => [m.emp_no, m.roll_order]);
+  const roll = (await order()).filter(([, r]) => r != null);
+  assert.deepEqual(roll, [["JFB95125", 1], ["JFB16091", 43], ["JFB24511", 79]], "down the roll first");
+  assert.deepEqual((await order()).at(-1)[1], null, "anyone not on the roll after");
+  // An older copy of the app that doesn't send roll_order keeps the place.
+  await call("POST", "/officer/members", { original: "JFB16091", emp_no: "JFB16091", full_name: "Rippon Marshall", rank: "Sgt.", station: "Port Antonio" });
+  assert.equal((await call("GET", "/officer/members/JFB16091")).body.member.roll_order, 43);
+  // Moving and clearing it is logged.
+  await call("POST", "/officer/members", { original: "JFB16091", emp_no: "JFB16091", full_name: "Rippon Marshall", rank: "Sgt.", station: "Port Antonio", roll_order: 20 });
+  assert.equal((await call("GET", "/officer/members/JFB16091")).body.member.roll_order, 20);
+  assert.equal((await call("GET", "/officer/log?limit=1")).body.entries[0].summary, "Changed details: place on the roll 43 → 20");
+  await call("POST", "/officer/members", { original: "JFB16091", emp_no: "JFB16091", full_name: "Rippon Marshall", rank: "Sgt.", station: "Port Antonio", roll_order: "" });
+  assert.equal((await call("GET", "/officer/members/JFB16091")).body.member.roll_order, null);
+  // Import carries it too.
+  assert.equal((await call("POST", "/officer/import", { members: [{ emp_no: "JFB90186", full_name: "Everol Brown", rank: "Asst. Supt.", roll_order: 2 }] })).status, 200);
+  assert.equal((await call("GET", "/officer/members/JFB90186")).body.member.roll_order, 2);
+  // The public lookup doesn't need it, but it's harmless there.
+  for (const e of ["JFB24511", "JFB95125", "JFB16091", "JFB16092", "JFB90186"]) await call("DELETE", `/officer/members/${e}`);
+});
+
+await t("leave can't count more days than its dates cover, but a backup with such leave still restores", async () => {
+  await call("POST", "/officer/members", { emp_no: "JFB11028", full_name: "Garfield McKenzie", rank: "L/Cpl.", station: "" });
+  const one = { kind: "sick", start_date: "2026-12-09", end_date: "2026-12-09" };
+  assert.equal((await call("POST", "/officer/members/JFB11028/entries", { ...one, days: 10 })).status, 400);
+  assert.equal((await call("POST", "/officer/members/JFB11028/entries", { ...one, days: 0.5 })).status, 200);
+  await call("DELETE", "/officer/members/JFB11028");
+  const r = await call("POST", "/officer/import", { members: [{ emp_no: "JFB11028", full_name: "Garfield McKenzie", rank: "L/Cpl.",
+    entries: [{ id: "old1", ...one, days: 10 }] }] });
+  assert.equal(r.status, 200);
+  await call("DELETE", "/officer/members/JFB11028");
 });
 
 await t("a new password signs the officer out everywhere", async () => {

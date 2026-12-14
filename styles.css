@@ -2003,8 +2003,9 @@ button.lt-entry:active {
     opacity: 0;
     transition: opacity 0.15s ease;
   }
-  .lt-th.is-name {
-    grid-column: span 2;
+  /* "No." (the nominal roll) sits over the avatars. */
+  .lt-th.is-roll span {
+    overflow: visible;
   }
   .lt-th.is-num {
     justify-content: center;

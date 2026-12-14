@@ -298,13 +298,27 @@ export function checkRankTable(t) {
   return out;
 }
 
-/* The officer's list in a chosen order. `key` is "name", "rank" (by the
+/* A member's place on the nominal roll (1 is the top), or null for none.
+   Whole numbers from 1 to 9999; anything else is null. */
+export const ROLL_MAX = 9999;
+export function rollOrNull(v) {
+  if (v == null || String(v).trim() === "") return null;
+  const n = Number(String(v).trim());
+  return Number.isInteger(n) && n >= 1 && n <= ROLL_MAX ? n : null;
+}
+export function isValidRoll(v) {
+  return v == null || String(v).trim() === "" || rollOrNull(v) != null;
+}
+
+/* The officer's list in a chosen order. `key` is "roll" (the nominal roll's
+   order: members not on it go last), "name", "rank" (by the
    order of RANKS), "station", "updated", or a kind of leave (days left in
    `year`). `dir` is 1 or -1. Blanks (no rank on the list, no station, no
    allowance set) go last either way; ties go A–Z by name. */
-export function sortMembers(list, key = "name", dir = 1, year = currentYear()) {
+export function sortMembers(list, key = "roll", dir = 1, year = currentYear()) {
   const byName = (a, b) => String(a.full_name).localeCompare(String(b.full_name));
   const val = (m) => {
+    if (key === "roll") return rollOrNull(m.roll_order);
     if (key === "name") return String(m.full_name);
     if (KINDS[key]) return summarise(m, year)[key].left;
     if (key === "rank") {
@@ -361,13 +375,15 @@ export function parseCsv(text) {
 }
 
 const HEADINGS = {
-  emp_no: ["empno", "employmentnumber", "employmentno", "employeenumber", "employeeno", "empnumber", "number"],
+  emp_no: ["empno", "employmentnumber", "employmentno", "employeenumber", "employeeno", "empnumber", "number", "jfbno", "jfbnumber"],
   full_name: ["fullname", "name"],
   rank: ["rank"],
   station: ["station"],
+  roll_order: ["no", "rollno", "rollnumber", "roll", "order", "position", "place"],
 };
 /* New members from a CSV or pasted rows: employment number, full name, rank,
-   station. A heading row is optional (columns are then found by name, in any
+   station, and (with headings only) their place on the nominal roll under
+   "No." or "Roll". A heading row is optional (columns are then found by name, in any
    order). Members already in `existing` (employment numbers) are skipped.
    Returns { add, skipped, problems }, problems as "Line 3: …". */
 export function membersFromCsv(text, existing = []) {
@@ -389,16 +405,18 @@ export function membersFromCsv(text, existing = []) {
     const get = (k) => (col[k] >= 0 ? String(r[col[k]] ?? "").trim().replace(/\s+/g, " ") : "");
     const emp_no = normaliseEmpNo(get("emp_no")), full_name = get("full_name"), station = get("station");
     const rank = rankLabel(get("rank"));
+    const roll = get("roll_order");
     let bad = "";
     if (!isValidEmpNo(emp_no)) bad = `“${get("emp_no")}” isn't JFB and 5 digits.`;
     else if (!full_name) bad = "no name.";
     else if (rank && !findRank(rank)) bad = `rank “${rank}” isn't on the list: ${RANKS.map((r) => r.abbr).join(", ")}`;
     else if (full_name.length > 120 || rank.length > 60 || station.length > 60) bad = "a name, rank or station is too long.";
     else if (seen.has(emp_no)) bad = `${emp_no} is in the list twice.`;
+    else if (!isValidRoll(roll)) bad = `place on the roll “${roll}” isn't a whole number from 1 to ${ROLL_MAX}.`;
     if (bad) return out.problems.push(`Line ${line}: ${bad}`);
     seen.add(emp_no);
     if (have.has(emp_no)) return out.skipped++;
-    out.add.push({ emp_no, full_name, rank, station, active: true });
+    out.add.push({ emp_no, full_name, rank, station, active: true, roll_order: rollOrNull(roll) });
   });
   return out;
 }
@@ -437,7 +455,8 @@ export function membersFromBackup(text, existing = []) {
     const entries = allEntries.filter((e) => e?.kind !== "vacation");
     if (entitlements.some((e) => !(+e.year >= 2000 && +e.year <= 2100) || !KIND_KEYS.every((k) => day(e[KINDS[k].col]))))
       return out.problems.push(`${who}: an allowance isn't right.`);
-    const badEntry = entries.find((e) => checkEntry({ ...e, days: Number(e.days) }));
+    // Leave already saved stays restorable even if today's form would refuse it.
+    const badEntry = entries.find((e) => checkEntry({ ...e, days: Number(e.days) }, { span: false }));
     if (badEntry) return out.problems.push(`${who}: leave from ${badEntry.start_date || "?"} isn't right.`);
     if (have.has(emp_no)) return out.skipped++;
     out.dropped += allEntries.length - entries.length;
@@ -447,6 +466,7 @@ export function membersFromBackup(text, existing = []) {
       rank: rankLabel(m.rank),
       station: String(m.station || "").trim(),
       active: m.active !== false,
+      roll_order: rollOrNull(m.roll_order),
       entitlements,
       entries,
     });
@@ -473,7 +493,9 @@ export function leaveCsv(members, month = "") {
 }
 
 /* Check a leave entry before it's saved; returns an error message or "". */
-export function checkEntry(e) {
+/* `span: false` skips the check that the days fit inside the dates, for
+   leave already saved (restoring a backup). */
+export function checkEntry(e, { span = true } = {}) {
   if (!KINDS[e.kind]) return "Choose sick or departmental leave.";
   if (!parseDate(e.start_date)) return "Enter the first day of leave.";
   if (!parseDate(e.end_date)) return "Enter the last day of leave.";
@@ -482,7 +504,17 @@ export function checkEntry(e) {
   if (!(d > 0)) return "Days must be more than 0.";
   if (d > 366) return "That's more than a year of leave. Check the days.";
   if (roundHalf(d) !== d) return "Use whole or half days (e.g. 2 or 2.5).";
+  if (span && d > daysInclusive(e.start_date, e.end_date)) {
+    const n = daysInclusive(e.start_date, e.end_date);
+    return `Those dates cover ${n} ${n === 1 ? "day" : "days"}, so no more than ${n} can be counted. Check the days or the dates.`;
+  }
   return "";
+}
+
+/* The first of `entries` (other than `exceptId`) whose dates overlap `e`'s,
+   of either kind, or null. Two spells on the same days are usually a slip. */
+export function overlapping(entries, e, exceptId) {
+  return (entries || []).find((x) => x.id !== exceptId && KINDS[x.kind] && x.start_date <= e.end_date && e.start_date <= x.end_date) || null;
 }
 
 /* How many spells of leave start in `month` ("2026-12"), across members. */
@@ -530,6 +562,8 @@ export const logText = {
     if (before.full_name !== after.full_name) parts.push(`name ${before.full_name} → ${after.full_name}`);
     if (rankLabel(before.rank) !== rankLabel(after.rank)) parts.push(`rank ${orDash(rankLabel(before.rank))} → ${orDash(rankLabel(after.rank))}`);
     if (orDash(before.station) !== orDash(after.station)) parts.push(`station ${orDash(before.station)} → ${orDash(after.station)}`);
+    if (after.roll_order !== undefined && orDash(before.roll_order) !== orDash(after.roll_order))
+      parts.push(`place on the roll ${orDash(before.roll_order)} → ${orDash(after.roll_order)}`);
     if (!!before.active !== !!after.active) parts.push(after.active ? "made active" : "made inactive");
     return parts.length ? `Changed details: ${parts.join("; ")}` : "";
   },

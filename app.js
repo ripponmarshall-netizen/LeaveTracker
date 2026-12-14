@@ -17,7 +17,7 @@ import { api, DEMO, DEMO_PASSWORD } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.4";
+const VERSION = "2.6";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -393,6 +393,7 @@ function RecordView({ record, onBack, onUpdate }) {
 /* ============================================================= admin */
 // The member list's columns on a wide screen; the first sort is the usual.
 const SORTS = [
+  { key: "roll", label: "No.", aria: "the nominal roll", dir: 1 },
   { key: "name", label: "Member", dir: 1 },
   { key: "rank", label: "Rank", dir: 1 },
   { key: "station", label: "Station", dir: 1 },
@@ -407,7 +408,7 @@ function AdminView() {
   const [loadErr, setLoadErr] = useState("");
   const [year, setYear] = useState(() => L.currentYear());
   const [q, setQ] = useState("");
-  const [sort, setSort] = useState({ key: "name", dir: 1 });
+  const [sort, setSort] = useState({ key: "roll", dir: 1 });
   const [sheet, setSheet] = useState(null); // { emp, tab }
   const [jump, setJump] = useState(null); // { year }: show this year in the sheet
   const [entry, setEntry] = useState(null); // { emp, entry, year }
@@ -558,7 +559,7 @@ function AdminView() {
         ${loadErr && html`<div class="lt-error" style="padding:0 18px 12px">${loadErr}</div>`}
         ${list.length > 0 && html`<div class="lt-thead">
           ${SORTS.map((s) => html`<button key=${s.key} type="button" class=${cx("lt-th", `is-${s.key}`, s.num && "is-num", sort.key === s.key && "is-on")}
-            onClick=${() => sortBy(s)} aria-label=${`Sort by ${s.label.toLowerCase()}`}
+            onClick=${() => sortBy(s)} aria-label=${`Sort by ${s.aria || s.label.toLowerCase()}`}
             aria-pressed=${sort.key === s.key ? "true" : "false"}>
             <span>${s.label}</span><${ChevronIcon} size=${11} dir=${sort.key === s.key && sort.dir < 0 ? "down" : "up"} />
           </button>`)}
@@ -589,6 +590,7 @@ function AdminView() {
         onDeleted=${(emp) => setMembers((l) => (l || []).filter((m) => m.emp_no !== emp))} />`}
     ${entry && html`<${EntryDialog} ...${entry}
         name=${(members || []).find((m) => m.emp_no === entry.emp)?.full_name}
+        others=${(members || []).find((m) => m.emp_no === entry.emp)?.entries || []}
         onClose=${() => setEntry(null)}
         onSaved=${(row) => {
           refreshOne(entry.emp);
@@ -637,7 +639,7 @@ function MemberRow({ m, year, onOpen }) {
     <span class="lt-member-main">
       <span class="lt-member-name">${m.full_name}</span>
       <span class="lt-member-sub is-phone">${[m.emp_no, rank, m.station, !m.active && "Inactive"].filter(Boolean).join(" · ")}</span>
-      <span class="lt-member-sub is-desk">${m.emp_no}${m.active ? "" : " · Inactive"}</span>
+      <span class="lt-member-sub is-desk">${m.emp_no}${m.roll_order ? ` · No. ${m.roll_order}` : ""}${m.active ? "" : " · Inactive"}</span>
     </span>
     <span class="lt-cell is-rank">${rank || "–"}</span>
     <span class="lt-cell is-station">${m.station || "–"}</span>
@@ -889,6 +891,7 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
   const [f, setF] = useState(() => ({
     // Only the digits; JFB is shown in front of the box.
     emp_no: L.empDigits(member?.emp_no || ""), full_name: member?.full_name || "", rank: L.rankLabel(member?.rank), station: member?.station || "",
+    roll_order: member?.roll_order ? String(member.roll_order) : "",
     active: member ? member.active : true,
   }));
   const [busy, setBusy] = useState(false);
@@ -906,6 +909,7 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
     e.preventDefault();
     if (!L.isValidEmpNo(f.emp_no)) return setError("Enter the 5 digits after JFB: the year they joined (2 digits), then their number (e.g. 14027).");
     if (!f.full_name.trim()) return setError("Enter their name.");
+    if (!L.isValidRoll(f.roll_order)) return setError(`Their place on the roll is a whole number from 1 to ${L.ROLL_MAX}, or leave it blank.`);
     setBusy(true);
     setError("");
     try {
@@ -957,6 +961,9 @@ function MemberForm({ member, onSaved, onDeleted, onCancel }) {
       <//>
       <${Field} label="Station"><input class="lt-input" value=${f.station} onInput=${set("station")} placeholder="e.g. Port Antonio" maxlength="60" /><//>
     </div>
+    <${Field} label="Place on the nominal roll (optional)" hint="Their number down the roll, 1 at the top. The list follows the roll; anyone without a place comes after.">
+      <input class="lt-input" value=${f.roll_order} onInput=${set("roll_order")} inputmode="numeric" pattern="[0-9]*" placeholder="e.g. 43" maxlength="4" autocomplete="off" />
+    <//>
     ${member && html`<${Switch} label="Active (can look up their record)" checked=${f.active} onChange=${(v) => setF((p) => ({ ...p, active: v }))} />`}
     ${error && html`<div class="lt-error" role="alert" style="margin-bottom:10px">${error}</div>`}
     <div class="lt-btnrow">
@@ -1018,7 +1025,7 @@ function ChangeList({ member }) {
 }
 
 /* -------------------------------------------------- add / edit leave */
-function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
+function EntryDialog({ emp, name, others = [], entry, year, onClose, onSaved, onDeleted }) {
   const start0 = entry?.start_date || (year === L.currentYear() ? L.todayISO() : `${year}-01-01`);
   const [f, setF] = useState(() =>
     entry
@@ -1045,6 +1052,16 @@ function EntryDialog({ emp, name, entry, year, onClose, onSaved, onDeleted }) {
         const row = { ...f, days: numOrNull(f.days) ?? 0 };
         const msg = L.checkEntry(row);
         if (msg) return setError(msg);
+        // Two spells on the same days are usually a slip (the same leave entered twice).
+        const clash = L.overlapping(others, row, entry?.id);
+        if (clash) {
+          const ok = await askConfirm({
+            title: "This overlaps other leave",
+            body: `${name || "This member"} already has ${L.leaveText(clash).replace(/^./, (c) => c.toLowerCase())} on some of these days. Save this as well?`,
+            confirmLabel: "Save anyway",
+          });
+          if (!ok) return;
+        }
         setBusy(true);
         setError("");
         try {
@@ -1267,7 +1284,7 @@ function ImportDialog({ members, table, onClose, onDone }) {
         <form onSubmit=${save} novalidate>
           <p class="lt-hint" style="margin:0 0 10px">
             Copy the rows from a spreadsheet and paste them below, or choose a CSV file. Columns: employment number,
-            full name, rank, station (a heading row is fine). Ranks can be short (F/Fr.) or in full (Firefighter). Members already here are skipped.
+            full name, rank, station (a heading row is fine). With headings, a “No.” or “Roll” column sets each one's place on the nominal roll. Ranks can be short (F/Fr.) or in full (Firefighter). Members already here are skipped.
           </p>
           <label class="lt-btn is-block" style="margin-bottom:10px">
             <${UploadIcon} /> Choose a file

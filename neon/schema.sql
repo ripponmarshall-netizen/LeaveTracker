@@ -95,6 +95,11 @@ create table if not exists change_log (
 );
 create index if not exists change_log_member on change_log (member_uid, id);
 
+-- Each member's place on the nominal roll (v2.6): 1 at the top. The
+-- officer's list follows it; members without one come after, A–Z.
+-- The API adds it to an older database by itself.
+alter table members add column if not exists roll_order int check (roll_order between 1 and 9999);
+
 -- A new password signs the officer out on every device.
 create or replace function officers_bump_token() returns trigger language plpgsql as $$
 begin
