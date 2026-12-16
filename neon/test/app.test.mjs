@@ -615,10 +615,11 @@ try {
 
     await api.signIn("asp@example.com", "asp-pass-1");
     await fails(api.addRemark({ emp_no: "JFB21056" }, "Hello"), /own grants only/, "an Assistant Superintendent can't remark on a member's page");
-    await fails(api.memberRemarks("JFB21056"), /can't do that/, "or read a member's remarks");
     const [g] = (await api.myGrants()).filter((x) => x.emp_no === "JFB21056");
     const r3 = await api.addRemark({ emp_no: "JFB21056", request_id: g.id }, "Family matter, as discussed.");
     ok(r3.request_id === g.id && r3.entry_id && r3.author_name === "Asst. Supt. E. Brown", "but can on their own grant, and it goes with the approved leave");
+    const seen = (await api.memberRemarks("JFB21056")).map((r) => r.body).join(" | ");
+    ok(seen === "Spoke to her on return. | Family matter, as discussed.", "and reads the remarks on a member's page and departmental leave, not sick leave's");
     await api.signOut();
 
     await api.signIn("supt@example.com", "blue-mountain-coffee");
@@ -665,8 +666,22 @@ try {
   await gcard.getByText("He asked for the Monday too.").waitFor();
   const [ar] = await q("select request_id, entry_id, author_role from remarks where body = 'He asked for the Monday too.'");
   if (!ar?.request_id || !ar.entry_id || ar.author_role !== "asupt") throw new Error("UI grant remark: " + JSON.stringify(ar));
-  if (await phone.locator(".lt-member-remarks").count()) throw new Error("UI: an Assistant Superintendent sees member remarks");
   console.log("✓ UI: an Assistant Superintendent remarks on their own grant");
+  // And reads a member's remarks before granting: their page and departmental leave, not sick leave's.
+  await phone.locator(".lt-member", { hasText: "Tashana Williams" }).click();
+  const tg = phone.locator(".lt-modal.is-sheet"); await tg.waitFor();
+  const tmr = tg.locator(".lt-member-remarks");
+  await tmr.getByText("Spoke to her on return.").waitFor();
+  if (await tmr.getByRole("button", { name: "Add remark" }).count()) throw new Error("UI: an Assistant Superintendent can add a remark on a member's page");
+  const ter = tg.locator(".lt-entry-remarks", { hasText: "1 remark" });
+  await ter.locator(".lt-remarks-toggle").click();
+  await ter.getByText("Family matter, as discussed.").waitFor();
+  if (/Cert seen|Back on full duty/.test(await tg.textContent())) throw new Error("UI: an Assistant Superintendent sees a remark on sick leave");
+  const formTop = (await tg.getByRole("button", { name: "Send to the leave officer" }).boundingBox()).y;
+  if (!((await tmr.boundingBox()).y < formTop)) throw new Error("UI: remarks aren't above the grant form");
+  if (out) { await phone.waitForTimeout(500); await phone.screenshot({ path: `${out}/E12-remarks-asp.png` }); }
+  await tg.getByRole("button", { name: "Cancel" }).click(); await tg.waitFor({ state: "detached" });
+  console.log("✓ UI: an Assistant Superintendent reads a member's remarks before granting, not those on sick leave");
 
   // UI: the Superintendent sees it on the leave, and remarks on the member's page.
   await desk.reload(); await desk.locator(".lt-orow").first().waitFor();

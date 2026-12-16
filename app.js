@@ -21,7 +21,7 @@ import { api, DEMO, DEMO_PASSWORD, DEMO_ACCOUNTS } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.8";
+const VERSION = "2.9";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -1550,9 +1550,11 @@ function EntryRemarks({ rm, emp, e }) {
   </div>`;
 }
 /* On the member's page: about them, not one spell of leave. */
-function MemberRemarks({ rm, member }) {
+function MemberRemarks({ rm, member, hideEmpty }) {
   const me = useContext(MeContext);
   const first = member.full_name.split(" ")[0];
+  // Read only, and nothing to read (an Assistant Superintendent): leave it out.
+  if (hideEmpty && !L.canRemark(me?.role, "member") && (rm.list == null ? !rm.error : !rm.groups.member.length)) return null;
   return html`<section class="lt-member-remarks" aria-label=${`Remarks on ${member.full_name}`}>
     <div class="lt-member-remarks-head">
       <${RemarkIcon} size=${15} />
@@ -1932,6 +1934,7 @@ function GrantMemberRow({ m, year, onOpen }) {
    year it starts in (grants waiting included), then the dates. */
 function GrantSheet({ member, onClose, onSent }) {
   const today = L.todayISO();
+  const rm = useRemarks(member.emp_no);
   const [f, setF] = useState({ start_date: today, end_date: today, days: "1", note: "" });
   const [manualDays, setManualDays] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -2003,15 +2006,19 @@ function GrantSheet({ member, onClose, onSent }) {
           </div>
         </div>
         ${inYear.length > 0 && html`<div class="lt-list" style="margin-top:4px">
-          ${inYear.map((e) => html`<div key=${e.id} class="lt-entry">
-            <span class="lt-entry-mark is-dept" aria-hidden="true" />
-            <span class="lt-entry-main">
-              <span class="lt-entry-title">${e.waiting ? html`Waiting for approval` : "Departmental leave"}</span>
-              <span class="lt-entry-sub">${L.fmtRange(e.start_date, e.end_date, true)}${e.waiting && e.granted_name ? ` · granted by ${e.granted_name}` : ""}</span>
-            </span>
-            <span class="lt-entry-days mono">${L.fmtNum(e.days)}<small>${daysWord(e.days)}</small></span>
+          ${inYear.map((e) => html`<div key=${e.id}>
+            <div class="lt-entry">
+              <span class="lt-entry-mark is-dept" aria-hidden="true" />
+              <span class="lt-entry-main">
+                <span class="lt-entry-title">${e.waiting ? html`Waiting for approval` : "Departmental leave"}</span>
+                <span class="lt-entry-sub">${L.fmtRange(e.start_date, e.end_date, true)}${e.waiting && e.granted_name ? ` · granted by ${e.granted_name}` : ""}</span>
+              </span>
+              <span class="lt-entry-days mono">${L.fmtNum(e.days)}<small>${daysWord(e.days)}</small></span>
+            </div>
+            ${!e.waiting && (rm.groups.entry[e.id] || []).length > 0 && html`<${EntryRemarks} rm=${rm} emp=${member.emp_no} e=${e} />`}
           </div>`)}
         </div>`}
+        <${MemberRemarks} rm=${rm} member=${member} hideEmpty />
         <form onSubmit=${send} novalidate style="margin-top:14px">
           <div class="lt-row2">
             <${Field} label="First day"><input class="lt-input" type="date" value=${f.start_date} onInput=${setDate("start_date")} /><//>

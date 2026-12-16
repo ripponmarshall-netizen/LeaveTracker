@@ -316,10 +316,12 @@ const neonBackend = {
   },
 
   /* ----- remarks (staff only) ----- */
-  /* All of one member's remarks, oldest first (leave officer, Superintendent).
-     A grant's own come with it from listGrants() and myGrants(). */
+  /* One member's remarks, oldest first: all of them for the leave officer
+     and the Superintendent; for an Assistant Superintendent, those on the
+     member's page and their departmental leave. A grant's own come with it
+     from listGrants() and myGrants(). */
   async memberRemarks(empNo) {
-    return (await call("GET", `${readBase()}/members/${enc(empNo)}/remarks`)).remarks.map(shapeRemark);
+    return (await call("GET", `${roleBase()}/members/${enc(empNo)}/remarks`)).remarks.map(shapeRemark);
   },
   /* `to`: { emp_no } for their page, plus entry_id (a spell of leave) or
      request_id (a grant). Returns the remark as saved. */
@@ -757,7 +759,13 @@ const demoBackend = {
   },
   async memberRemarks(empNo) {
     await wait(200);
-    return loadRemarks().filter((r) => r.emp_no === empNo).map(shapeRemark);
+    const mine = loadRemarks().filter((r) => r.emp_no === empNo);
+    if ((await demoBackend.whoAmI()).role !== "asupt") return mine.map(shapeRemark);
+    // As the API: their page and departmental leave only.
+    const m = load().find((x) => x.emp_no === empNo && x.active);
+    if (!m) throw new AppError("That member isn't on the list any more. Reload.");
+    const dept = new Set(m.entries.filter((e) => e.kind === GRANT_KIND).map((e) => e.id));
+    return mine.filter((r) => (!r.entry_id && r.request_id == null) || dept.has(r.entry_id)).map(shapeRemark);
   },
   /* The same checks as the API's. */
   async addRemark(to, body) {
