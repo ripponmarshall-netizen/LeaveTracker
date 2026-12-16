@@ -497,4 +497,60 @@ t("change log wording", () => {
     "Rank allowances: Cpl. S – · D – → S 10 · D 20; Sgt. S 12 · D 24 → S 12 · D 26");
 });
 
+t("roles and grants: wording, balances, passwords", () => {
+  assert.deepEqual(L.ROLE_KEYS, ["officer", "asupt", "supt"]);
+  const e = { kind: "departmental", start_date: "2026-03-05", end_date: "2026-03-07", days: 3 };
+  assert.equal(L.logText.grantSent(e), "Granted departmental leave, 5–7 Mar 2026 (3 days), for the leave officer to approve");
+  assert.equal(L.logText.grantWithdrawn(e), "Withdrew the grant of departmental leave, 5–7 Mar 2026 (3 days)");
+  assert.equal(L.logText.grantApproved(e, "Asst. Supt. E. Brown"), "Approved departmental leave, 5–7 Mar 2026 (3 days), granted by Asst. Supt. E. Brown");
+  assert.equal(L.logText.grantRejected(e, "Asst. Supt. E. Brown", " Dates clash  with\nthe roster "),
+    "Didn't approve departmental leave, 5–7 Mar 2026 (3 days), granted by Asst. Supt. E. Brown: “Dates clash with the roster”");
+  const m = { entitlements: [{ year: 2026, sick_days: 10, dept_days: 20 }],
+    entries: [{ id: "a", kind: "departmental", start_date: "2026-02-02", end_date: "2026-02-06", days: 5 },
+      { id: "b", kind: "sick", start_date: "2026-02-09", end_date: "2026-02-09", days: 1 }] };
+  const pending = [{ start_date: "2026-06-01", days: 4 }, { start_date: "2027-01-04", days: 2 }];
+  assert.deepEqual(L.grantBalance(m, pending, 2026), { allowed: 20, taken: 5, waiting: 4, left: 11, over: false });
+  assert.deepEqual(L.grantBalance(m, [{ start_date: "2026-06-01", days: 16 }], 2026), { allowed: 20, taken: 5, waiting: 16, left: -1, over: true });
+  assert.deepEqual(L.grantBalance(m, pending, 2027), { allowed: null, taken: 0, waiting: 2, left: null, over: false });
+  assert.ok(L.checkPassword("short"));
+  assert.ok(L.checkPassword("officer@example.com", "Officer@Example.com"));
+  assert.ok(L.checkPassword("x".repeat(73)));
+  assert.equal(L.checkPassword("a long password"), "");
+});
+
+t("the Superintendent's overview: who's taking the most, sorted and grouped", () => {
+  const ent = (s, d) => [{ year: 2026, sick_days: s, dept_days: d }];
+  const lv = (kind, a, b, days) => ({ id: a + kind, kind, start_date: a, end_date: b, days });
+  const ms = [
+    { emp_no: "JFB12034", full_name: "Kerry-Ann Brown", rank: "F/Fr.", station: "Port Antonio", roll_order: 4, entitlements: ent(10, 20),
+      entries: [lv("sick", "2026-02-09", "2026-02-11", 3), lv("sick", "2026-09-02", "2026-09-02", 1), lv("departmental", "2026-04-13", "2026-04-24", 10), lv("sick", "2025-06-16", "2025-06-19", 4)] },
+    { emp_no: "JFB21056", full_name: "Tashana Williams", rank: "F/Fr.", station: "Buff Bay", roll_order: 5, entitlements: ent(10, null),
+      entries: [lv("sick", "2026-01-12", "2026-01-20", 9)] },
+    { emp_no: "JFB05102", full_name: "Shanique Reid", rank: "Sgt.", station: "Port Antonio", roll_order: 2, entitlements: ent(10, 24),
+      entries: [lv("departmental", "2026-03-02", "2026-03-13", 10), lv("departmental", "2026-12-01", "2026-12-12", 10)] },
+    { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "D/O.", station: "", roll_order: null, entitlements: [], entries: [] },
+  ];
+  const rows = L.leaveStats(ms, 2026);
+  const kab = rows[0];
+  assert.deepEqual([kab.sick.taken, kab.sick.spells, kab.sick.left, kab.departmental.taken, kab.total, kab.spells], [4, 2, 6, 10, 14, 3]);
+  const names = (rs) => rs.map((r) => r.m.full_name.split(" ")[0]).join();
+  assert.equal(names(L.sortStats(rows, "total", -1)), "Shanique,Kerry-Ann,Tashana,Andre");
+  assert.equal(names(L.sortStats(rows, "sick", -1)), "Tashana,Kerry-Ann,Andre,Shanique");
+  assert.equal(names(L.sortStats(rows, "sick-spells", -1)), "Kerry-Ann,Tashana,Andre,Shanique");
+  assert.equal(names(L.sortStats(rows, "departmental-left", 1)), "Shanique,Kerry-Ann,Andre,Tashana", "no allowance set goes last");
+  assert.equal(names(L.sortStats(rows, "departmental-left", -1)), "Kerry-Ann,Shanique,Andre,Tashana", "and last when reversed");
+  assert.equal(names(L.sortStats(rows, "roll", 1)), "Shanique,Kerry-Ann,Tashana,Andre");
+  assert.equal(names(L.sortStats(rows, "rank", 1)), "Kerry-Ann,Tashana,Shanique,Andre");
+  assert.equal(names(L.sortStats(rows, "station", 1)), "Tashana,Kerry-Ann,Shanique,Andre");
+  assert.ok(L.STAT_SORTS.every((s) => L.sortStats(rows, s.key, s.dir).length === 4), "every sort works");
+  const st = L.groupStats(rows, "station");
+  assert.deepEqual(st.map((g) => [g.label, g.members, g.sick, g.departmental, g.total, g.perMember]),
+    [["Port Antonio", 2, 4, 30, 34, 17], ["Buff Bay", 1, 9, 0, 9, 9], ["No station", 1, 0, 0, 0, 0]]);
+  assert.deepEqual(L.groupStats(rows, "rank").map((g) => [g.label, g.total]), [["F/Fr.", 23], ["Sgt.", 20], ["D/O.", 0]]);
+  const csv = L.statsCsv(L.sortStats(rows, "total", -1), 2026).trim().split("\r\n");
+  assert.equal(csv[0], "roll_no,emp_no,full_name,rank,station,sick_days_2026,sick_spells,sick_allowed,sick_left,departmental_days_2026,departmental_spells,departmental_allowed,departmental_left,total_days_2026");
+  assert.equal(csv[1], "2,JFB05102,Shanique Reid,Sgt.,Port Antonio,0,0,10,10,20,2,24,4,20");
+  assert.equal(csv[3], "5,JFB21056,Tashana Williams,F/Fr.,Buff Bay,9,1,10,1,0,0,,,9");
+});
+
 console.log(`✓ ${n} groups passed`);

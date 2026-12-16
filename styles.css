@@ -1251,7 +1251,7 @@ button.lt-entry {
   grid-template-areas:
     "add rank"
     "imp dl"
-    "log log";
+    "log apr";
   gap: 8px;
   margin-top: 16px;
 }
@@ -1282,7 +1282,7 @@ button.lt-entry {
 @media (max-width: 359px) {
   .lt-actions {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "add" "rank" "imp" "dl" "log";
+    grid-template-areas: "add" "rank" "imp" "dl" "log" "apr";
   }
 }
 
@@ -1921,6 +1921,529 @@ button.lt-entry:active {
   }
 }
 
+/* ----- staff: roles, granted leave, the overview (v2.7) ----- */
+/* Under the name on every staff screen: their part, and a new password. */
+.lt-role {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: -8px 0 14px;
+  font-size: 12.5px;
+  color: var(--ink-faint);
+}
+.lt-role span {
+  font-weight: 500;
+}
+.lt-stat.is-plain {
+  --tone: var(--ink-faint);
+}
+.lt-stat.is-pending .lt-stat-num {
+  color: var(--warn);
+}
+/* Granted leave waiting for the leave officer: amber, for attention. */
+.lt-approvals {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklab, var(--warn) 38%, var(--line));
+  background: color-mix(in oklab, var(--warn) 8%, var(--tile));
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.lt-approvals-num,
+.lt-count {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 99px;
+  background: var(--warn);
+  color: var(--bg-1);
+  font-weight: 700;
+}
+.lt-approvals-num {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  font-size: 14px;
+}
+.lt-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+}
+.lt-approvals-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.lt-approvals-text b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.lt-approvals-text small {
+  font-size: 12px;
+  color: var(--ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lt-approvals > svg {
+  flex-shrink: 0;
+  color: var(--ink-faint);
+}
+.lt-actions .is-apr {
+  grid-area: apr;
+}
+/* What became of a grant: amber waiting, green approved, ink not approved. */
+.lt-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink-dim);
+  border: 1px solid var(--line-soft);
+  background: var(--tile);
+}
+.lt-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone, var(--ink-faint));
+}
+.lt-status.is-pending {
+  --tone: var(--warn);
+}
+.lt-status.is-approved {
+  --tone: var(--ok);
+}
+.lt-status.is-rejected {
+  --tone: var(--ink);
+}
+.lt-status.is-withdrawn {
+  color: var(--ink-faint);
+}
+/* One grant: whose, the leave, who granted it, then what's to decide. */
+.lt-grant {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.lt-list > :last-child .lt-grant {
+  border-bottom: none;
+}
+.lt-grant-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.lt-grant-who {
+  min-width: 0;
+  display: grid;
+}
+.lt-grant-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.006em;
+}
+.lt-grant-sub,
+.lt-grant-meta {
+  font-size: 12px;
+  color: var(--ink-faint);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.lt-grant-leave {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13.5px;
+}
+.lt-grant-leave .lt-entry-mark {
+  margin-top: 0;
+}
+.lt-grant-leave b {
+  margin-left: auto;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.lt-grant-meta {
+  margin-top: 4px;
+}
+.lt-grant-note,
+.lt-grant-reason {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-dim);
+  overflow-wrap: anywhere;
+}
+.lt-grant-reason b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lt-grant-bal,
+.lt-grant-warn {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-dim);
+  background: var(--tile);
+  border: 1px solid var(--line-soft);
+}
+.lt-grant-bal b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lt-grant-bal .is-over,
+.lt-grant-bal .is-over b,
+.lt-grant-warn {
+  color: var(--warn);
+}
+.lt-grant-warn {
+  border-color: color-mix(in oklab, var(--warn) 30%, transparent);
+  background: color-mix(in oklab, var(--warn) 7%, transparent);
+}
+.lt-grant .lt-btnrow,
+.lt-grant > .lt-btn {
+  margin-top: 12px;
+}
+.lt-grant .lt-collapse .lt-field {
+  margin: 12px 0 4px;
+}
+/* An Assistant Superintendent's list of members: days left to grant. */
+.lt-list-head {
+  padding: 2px 18px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.lt-gpill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 48px;
+  padding: 5px 8px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--tile);
+  border: 1px solid var(--line-soft);
+}
+.lt-gpill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+.lt-gpill.is-over {
+  color: var(--warn);
+}
+.lt-gpill.is-none {
+  color: var(--ink-faint);
+}
+.lt-gbal {
+  margin-bottom: 4px;
+}
+.lt-staff-side {
+  min-width: 0;
+}
+/* The Superintendent's overview: one wide column. */
+.lt-page.is-wide {
+  max-width: 720px;
+}
+.lt-ostats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.lt-ov-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.lt-ov-actions .lt-btn {
+  flex: 1 1 auto;
+}
+.lt-ovbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px 14px 10px;
+}
+.lt-ovbar .lt-search {
+  grid-column: 1 / -1;
+}
+.lt-ovsort {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.lt-ovsort select {
+  flex: 1;
+}
+/* Phones: position, member, sick, departmental, total. From 760px every
+   column, each one sortable from the head. */
+.lt-ohead,
+.lt-orow {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 44px 44px 54px;
+  column-gap: 8px;
+  align-items: center;
+}
+.lt-ohead {
+  padding: 2px 16px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.lt-ohead .lt-th {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--ink-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+.lt-ohead .lt-th.is-num {
+  justify-content: flex-end;
+}
+.lt-ohead .lt-th span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lt-ohead .lt-th svg {
+  flex-shrink: 0;
+  opacity: 0;
+}
+.lt-ohead .lt-th.is-on {
+  color: var(--ink);
+}
+.lt-ohead .lt-th.is-on svg {
+  opacity: 1;
+}
+.lt-ohead .has-short .is-long,
+.lt-ohead .lt-th.is-wide,
+.lt-orow .lt-ocell.is-wide {
+  display: none;
+}
+.lt-orow {
+  width: 100%;
+  padding: 11px 16px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--line-soft);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lt-list > :last-child .lt-orow {
+  border-bottom: none;
+}
+.lt-orow:active {
+  scale: 0.99 !important;
+}
+.lt-opos {
+  font-size: 12px;
+  color: var(--ink-faint);
+  text-align: right;
+}
+.lt-ocell {
+  min-width: 0;
+}
+.lt-ocell.is-num {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--ink-dim);
+}
+.lt-ocell.is-c-total,
+.lt-ocell.is-on {
+  color: var(--ink);
+}
+.lt-ocell.is-on {
+  font-weight: 600;
+}
+.lt-ocell.is-over {
+  color: var(--warn);
+}
+.lt-ocell.is-text {
+  font-size: 13.5px;
+  color: var(--ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lt-odot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--tone);
+}
+.lt-odot.is-sick {
+  --tone: var(--sick);
+}
+.lt-odot.is-dept {
+  --tone: var(--dept);
+}
+/* By station or rank: a small table. */
+/* Phones: the member count sits under the name. */
+.lt-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  align-items: center;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13.5px;
+}
+.lt-group:last-child {
+  border-bottom: none;
+}
+.lt-group > span:first-child {
+  min-width: 0;
+  font-weight: 500;
+}
+.lt-group-name,
+.lt-group-sub {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lt-group-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+.lt-group > .is-wide {
+  display: none;
+}
+.lt-group > span:not(:first-child) {
+  text-align: right;
+  color: var(--ink-dim);
+}
+.lt-group b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lt-group.is-head {
+  padding-top: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.lt-group.is-head > span {
+  color: var(--ink-faint);
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .lt-orow:hover,
+  .lt-approvals:hover {
+    background: var(--hover);
+  }
+  .lt-approvals:hover {
+    background: color-mix(in oklab, var(--warn) 12%, var(--tile));
+  }
+  .lt-ohead .lt-th:hover {
+    color: var(--ink-dim);
+  }
+  .lt-ohead .lt-th.is-on:hover {
+    color: var(--ink);
+  }
+}
+@media (min-width: 760px) {
+  .lt-page.is-wide {
+    max-width: 880px;
+  }
+  .lt-ostats {
+    grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr));
+  }
+  .lt-ov-actions .lt-btn {
+    flex: 0 0 auto;
+  }
+  .lt-ovbar {
+    grid-template-columns: minmax(0, 1fr) 190px 250px;
+  }
+  .lt-ovbar .lt-search {
+    grid-column: auto;
+  }
+  .lt-ohead,
+  .lt-orow {
+    grid-template-columns: 22px minmax(0, 2fr) minmax(0, 0.8fr) minmax(0, 1.1fr) repeat(5, 60px) 58px;
+    column-gap: 10px;
+  }
+  .lt-group {
+    grid-template-columns: minmax(0, 1.7fr) repeat(5, minmax(0, 1fr));
+  }
+  .lt-group > .is-wide {
+    display: block;
+  }
+  .lt-group-sub {
+    display: none;
+  }
+  .lt-ohead .has-short .is-long {
+    display: inline;
+  }
+  .lt-ohead .is-short {
+    display: none;
+  }
+  .lt-ohead .lt-th.is-wide {
+    display: inline-flex;
+  }
+  .lt-orow .lt-ocell.is-wide {
+    display: block;
+  }
+  .lt-orow .lt-ocell.is-wide.is-num {
+    display: flex;
+  }
+  /* An Assistant Superintendent's rows stay a simple list, not the officer's table. */
+  .lt-member.is-flat {
+    display: flex;
+  }
+}
+@media (min-width: 960px) {
+  .lt-ov-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 16px;
+    align-items: start;
+  }
+}
+
 /* ======================================================= wider screens */
 @media (min-width: 760px) {
   .lt-head-btn {
@@ -2195,7 +2718,15 @@ button.lt-entry:active {
       "add add"
       "rank rank"
       "imp dl"
-      "log log";
+      "log apr";
+  }
+  /* An Assistant Superintendent: their grants beside the members. */
+  .lt-page.is-admin.is-staff {
+    grid-template-columns: 380px minmax(0, 1fr);
+  }
+  .lt-page.is-wide {
+    max-width: 1280px;
+    padding-top: 20px;
   }
 }
 

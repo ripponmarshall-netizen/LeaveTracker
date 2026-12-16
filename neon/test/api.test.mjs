@@ -9,12 +9,14 @@ const url = process.env.DATABASE_URL;
 if (!url || /neon\.tech/.test(url)) throw new Error("Set DATABASE_URL to a throwaway local Postgres.");
 const admin = new pg.Client({ connectionString: url });
 await admin.connect();
-await admin.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log cascade");
+await admin.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log, leave_requests cascade");
 await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
 await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8")); // runs twice safely
 // As a database from before v2.4: no change log, no fixed member ids, no
-// place on the nominal roll (v2.6). The API adds them itself.
-await admin.query("drop table change_log; alter table members drop column uid, drop column roll_order");
+// place on the nominal roll (v2.6), no roles or granted leave (v2.7). The
+// API adds them itself, and the account already there is the leave officer.
+await admin.query("drop table change_log, leave_requests; alter table members drop column uid, drop column roll_order");
+await admin.query("alter table officers drop column role, drop column name");
 await admin.query("insert into officers (email, pass_hash) values ('officer@example.com', crypt('secret123', gen_salt('bf', 4)))");
 
 const { default: app } = await import("../api.mjs");
@@ -35,7 +37,11 @@ await t("CORS and the front door", async () => {
   const pre = await app.fetch(new Request("http://api/officer/members", { method: "OPTIONS" }));
   assert.equal(pre.status, 204);
   assert.equal(pre.headers.get("access-control-allow-origin"), "*");
-  assert.equal((await call("GET", "/")).body.ok, true);
+  const front = (await call("GET", "/")).body;
+  assert.equal(front.ok, true);
+  assert.equal(front.version, "2.7");
+  const [cols] = (await admin.query("select count(*)::int n from information_schema.columns where table_name = 'officers' and column_name in ('role', 'name')")).rows;
+  assert.equal(cols.n, 2, "the front door brings an older database up to date, so accounts with a role can be added after a deploy");
 });
 
 await t("signing in", async () => {
@@ -43,6 +49,7 @@ await t("signing in", async () => {
   assert.equal((await call("POST", "/auth/sign-in", { email: "", password: "" })).status, 400);
   const ok = await call("POST", "/auth/sign-in", { email: " Officer@Example.com ", password: "secret123" });
   assert.equal(ok.status, 200);
+  assert.equal(ok.body.role, "officer", "the account from before roles is the leave officer");
   token = ok.body.token;
   assert.equal((await call("GET", "/officer/me")).body.email, "officer@example.com");
 });
@@ -293,6 +300,169 @@ await t("leave can't count more days than its dates cover, but a backup with suc
     entries: [{ id: "old1", ...one, days: 10 }] }] });
   assert.equal(r.status, 200);
   await call("DELETE", "/officer/members/JFB11028");
+});
+
+let aspToken = "";
+await t("roles: each kept to its own part; an account needs a role", async () => {
+  await assert.rejects(admin.query("insert into officers (email, pass_hash) values ('norole@example.com', crypt('x', gen_salt('bf', 4)))"),
+    /null value in column "role"/, "an account added without a role is refused, not made a leave officer");
+  await assert.rejects(admin.query("insert into officers (email, pass_hash, role) values ('bad@example.com', 'x', 'admin')"), /officers_role_check/);
+  await admin.query(`insert into officers (email, pass_hash, role, name) values
+    ('asp@example.com', crypt('asp-pass-123', gen_salt('bf', 4)), 'asupt', 'Asst. Supt. E. Brown'),
+    ('asp2@example.com', crypt('asp-pass-456', gen_salt('bf', 4)), 'asupt', null),
+    ('supt@example.com', crypt('supt-pass-123', gen_salt('bf', 4)), 'supt', 'Supt. A. Wildman')`);
+  const signIn = async (email, password) => (await call("POST", "/auth/sign-in", { email, password }, "")).body;
+  const asp = await signIn("asp@example.com", "asp-pass-123");
+  assert.deepEqual([asp.email, asp.role, asp.name], ["asp@example.com", "asupt", "Asst. Supt. E. Brown"]);
+  aspToken = asp.token;
+  const supt = (await signIn("supt@example.com", "supt-pass-123")).token;
+  assert.deepEqual((await call("GET", "/auth/me", undefined, aspToken)).body, { email: "asp@example.com", role: "asupt", name: "Asst. Supt. E. Brown" });
+  assert.deepEqual((await call("GET", "/auth/me")).body, { email: "officer@example.com", role: "officer", name: null });
+  assert.equal((await call("GET", "/auth/me", undefined, "")).status, 401);
+  const refused = [
+    [aspToken, ["/officer/members", "/officer/me", "/officer/requests", "/officer/log", "/officer/rank-allowances", "/supt/members", "/supt/log", "/supt/requests"]],
+    [supt, ["/officer/members", "/officer/me", "/officer/log", "/asupt/members", "/asupt/requests"]],
+    [token, ["/asupt/members", "/asupt/requests", "/supt/members"]],
+  ];
+  for (const [tok, paths] of refused) for (const p of paths) assert.equal((await call("GET", p, undefined, tok)).status, 403, p);
+  // No way to change a record except as the leave officer.
+  const writes = [
+    ["POST", "/officer/members", { emp_no: "JFB55555", full_name: "Sneaky" }],
+    ["PUT", "/officer/members/JFB14027/allowances/2026", { sick_days: 99, dept_days: 99 }],
+    ["POST", "/officer/members/JFB14027/entries", { kind: "departmental", start_date: "2026-05-04", end_date: "2026-05-04", days: 1 }],
+    ["DELETE", "/officer/members/JFB14027"],
+    ["POST", "/officer/import", { members: [] }],
+    ["PUT", "/officer/rank-allowances", { ranks: {} }],
+    ["POST", "/officer/requests/1/approve", {}],
+  ];
+  for (const tok of [aspToken, supt]) for (const [m, p, b] of writes) assert.equal((await call(m, p, b, tok)).status, 403, `${m} ${p}`);
+  assert.equal((await call("POST", "/asupt/requests", { emp_no: "JFB14027", start_date: "2026-05-04", end_date: "2026-05-04", days: 1 }, supt)).status, 403);
+  assert.equal((await call("POST", "/asupt/requests", { emp_no: "JFB14027", start_date: "2026-05-04", end_date: "2026-05-04", days: 1 })).status, 403, "the leave officer adds leave directly");
+  assert.equal((await call("GET", "/officer/members/JFB14027")).body.member.full_name, "Kerry-Ann Brown", "nothing was changed");
+
+  // A role change counts at once, without signing in again.
+  await admin.query("update officers set role = 'supt' where email = 'asp@example.com'");
+  assert.equal((await call("GET", "/asupt/members", undefined, aspToken)).status, 403);
+  assert.equal((await call("GET", "/supt/members", undefined, aspToken)).status, 200);
+  await admin.query("update officers set role = 'asupt' where email = 'asp@example.com'");
+});
+
+await t("granted leave: an Assistant Superintendent grants it, the leave officer approves it or doesn't", async () => {
+  const asp2 = (await call("POST", "/auth/sign-in", { email: "asp2@example.com", password: "asp-pass-456" }, "")).body.token;
+  const supt = (await call("POST", "/auth/sign-in", { email: "supt@example.com", password: "supt-pass-123" }, "")).body.token;
+  // Active members, departmental leave only: no sick leave, sick allowances, certificates or notes.
+  const list = (await call("GET", "/asupt/members", undefined, aspToken)).body.members;
+  assert.deepEqual(list.map((m) => m.emp_no).sort(), ["JFB09115", "JFB14027"]);
+  assert.ok(!/sick|note|certified|Dr Reid/i.test(JSON.stringify(list)), JSON.stringify(list));
+  assert.deepEqual(list.find((m) => m.emp_no === "JFB14027").entitlements.find((e) => e.year === 2026), { year: 2026, dept_days: 20 });
+
+  const g = { emp_no: "14027", start_date: "2026-05-04", end_date: "2026-05-06", days: 3, note: " Family  matter " };
+  assert.equal((await call("POST", "/asupt/requests", { ...g, kind: "sick" }, aspToken)).status, 400, "departmental only");
+  assert.equal((await call("POST", "/asupt/requests", { ...g, days: 4 }, aspToken)).status, 400, "no more days than the dates");
+  assert.equal((await call("POST", "/asupt/requests", { ...g, end_date: "2026-05-01" }, aspToken)).status, 400);
+  assert.equal((await call("POST", "/asupt/requests", { ...g, emp_no: "JFB99999" }, aspToken)).status, 404);
+  await call("POST", "/officer/members", { original: "JFB09115", emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Sgt.", active: false });
+  assert.equal((await call("POST", "/asupt/requests", { ...g, emp_no: "JFB09115" }, aspToken)).status, 404, "not for an inactive member");
+  assert.deepEqual((await call("GET", "/asupt/members", undefined, aspToken)).body.members.map((m) => m.emp_no), ["JFB14027"]);
+  await call("POST", "/officer/members", { original: "JFB09115", emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Sgt.", active: true });
+
+  const before = (await call("GET", "/officer/members/JFB14027")).body.member;
+  const sent = await call("POST", "/asupt/requests", g, aspToken);
+  assert.equal(sent.status, 200);
+  const id = sent.body.id;
+  const after = (await call("GET", "/officer/members/JFB14027")).body.member;
+  assert.deepEqual(after.entries, before.entries, "not on the record until it's approved");
+  assert.equal(after.updated_at, before.updated_at, "and the member's updated date stays");
+  assert.equal((await call("GET", "/lookup/JFB14027", undefined, "")).body.member.entries.length, before.entries.length, "the member doesn't see it yet");
+  const pending = (await call("GET", "/asupt/members", undefined, asp2)).body.members.find((m) => m.emp_no === "JFB14027").pending;
+  assert.deepEqual(pending, [{ id, start_date: "2026-05-04", end_date: "2026-05-06", days: 3, granted_name: "Asst. Supt. E. Brown" }], "other Assistant Superintendents see it waiting");
+  const [w] = (await call("GET", "/officer/requests")).body.grants;
+  assert.deepEqual(
+    [w.id, w.emp_no, w.member_name, w.kind, w.days, w.note, w.status, w.granted_name, w.granted_email],
+    [id, "JFB14027", "Kerry-Ann Brown", "departmental", 3, "Family matter", "pending", "Asst. Supt. E. Brown", "asp@example.com"]);
+  assert.deepEqual((await call("GET", "/supt/requests", undefined, supt)).body.grants.map((x) => x.id), [id], "the Superintendent sees what's waiting");
+
+  // Withdrawn: only by whoever granted it, only while it waits.
+  const id2 = (await call("POST", "/asupt/requests", { emp_no: "JFB14027", start_date: "2026-07-06", end_date: "2026-07-06", days: 1 }, asp2)).body.id;
+  assert.equal((await call("GET", "/officer/requests")).body.grants.find((x) => x.id === id2).granted_name, "asp2@example.com", "no name: their email");
+  assert.equal((await call("DELETE", `/asupt/requests/${id2}`, undefined, aspToken)).status, 404, "not someone else's");
+  assert.equal((await call("DELETE", `/asupt/requests/${id2}`, undefined, asp2)).status, 200);
+  assert.equal((await call("DELETE", `/asupt/requests/${id2}`, undefined, asp2)).status, 409);
+  assert.equal((await call("POST", `/officer/requests/${id2}/approve`, {})).status, 409, "a withdrawn grant can't be approved");
+  assert.equal((await call("POST", "/officer/requests/abc/approve", {})).status, 404);
+  assert.equal((await call("POST", "/officer/requests/999999/approve", {})).status, 404);
+
+  // Approved: on the record now, once only.
+  const ap = await call("POST", `/officer/requests/${id}/approve`, {});
+  assert.equal(ap.status, 200);
+  const m = (await call("GET", "/officer/members/JFB14027")).body.member;
+  assert.deepEqual(m.entries.find((e) => e.id === ap.body.entry_id),
+    { id: ap.body.entry_id, kind: "departmental", start_date: "2026-05-04", end_date: "2026-05-06", days: 3, certified: false, note: "Granted by Asst. Supt. E. Brown." });
+  assert.ok(m.updated_at > after.updated_at, "the member's updated date moves");
+  assert.ok((await call("GET", "/lookup/JFB14027", undefined, "")).body.member.entries.some((e) => e.id === ap.body.entry_id), "the member sees it");
+  assert.equal((await call("POST", `/officer/requests/${id}/approve`, {})).status, 409, "only once");
+  assert.equal((await call("POST", `/officer/requests/${id}/reject`, { reason: "No" })).status, 409);
+  assert.equal((await call("DELETE", `/asupt/requests/${id}`, undefined, aspToken)).status, 409, "can't be withdrawn once approved");
+  assert.equal((await call("GET", "/asupt/members", undefined, aspToken)).body.members.find((x) => x.emp_no === "JFB14027").pending.length, 0);
+
+  // Not approved: needs a reason, which goes back to them; nothing goes on the record.
+  const id3 = (await call("POST", "/asupt/requests", { emp_no: "JFB14027", start_date: "2026-08-10", end_date: "2026-08-11", days: 2 }, aspToken)).body.id;
+  assert.equal((await call("POST", `/officer/requests/${id3}/reject`, { reason: "  " })).status, 400);
+  assert.equal((await call("POST", `/officer/requests/${id3}/reject`, { reason: "Clashes with the roster" })).status, 200);
+  assert.equal((await call("GET", "/officer/members/JFB14027")).body.member.entries.length, m.entries.length);
+  assert.deepEqual((await call("GET", "/asupt/requests", undefined, aspToken)).body.grants.map((x) => [x.id, x.status, x.reason]),
+    [[id3, "rejected", "Clashes with the roster"], [id, "approved", null]], "their own grants, newest first, with what became of them");
+  assert.deepEqual((await call("GET", "/asupt/requests", undefined, asp2)).body.grants.map((x) => x.status), ["withdrawn"], "and only theirs");
+  assert.deepEqual((await call("GET", "/officer/requests")).body.grants, []);
+  assert.deepEqual((await call("GET", "/officer/requests?status=decided")).body.grants.map((x) => [x.id, x.status, x.decided_by]),
+    [[id3, "rejected", "officer@example.com"], [id, "approved", "officer@example.com"], [id2, "withdrawn", "asp2@example.com"]]);
+
+  // The change log: who granted it, who approved it or didn't, and when.
+  const log = (await call("GET", "/officer/log?member=JFB14027&limit=6")).body.entries.map((e) => `${e.officer}: ${e.summary}`);
+  assert.deepEqual(log, [
+    "officer@example.com: Didn't approve departmental leave, 10–11 Aug 2026 (2 days), granted by Asst. Supt. E. Brown: “Clashes with the roster”",
+    "asp@example.com: Granted departmental leave, 10–11 Aug 2026 (2 days), for the leave officer to approve",
+    "officer@example.com: Approved departmental leave, 4–6 May 2026 (3 days), granted by Asst. Supt. E. Brown",
+    "asp2@example.com: Withdrew the grant of departmental leave, 6 Jul 2026 (1 day)",
+    "asp2@example.com: Granted departmental leave, 6 Jul 2026 (1 day), for the leave officer to approve",
+    "asp@example.com: Granted departmental leave, 4–6 May 2026 (3 days), for the leave officer to approve",
+  ]);
+  // The Superintendent reads everything: the log, and every member's leave, sick leave too.
+  assert.equal((await call("GET", "/supt/log?limit=1", undefined, supt)).body.entries[0].summary, log[0].split(": ").slice(1).join(": "));
+  const all = (await call("GET", "/supt/members", undefined, supt)).body.members;
+  assert.ok(all.find((x) => x.emp_no === "JFB14027").entries.some((e) => e.kind === "sick"));
+
+  // A member's new number takes their grants with them; an account that's
+  // removed is signed out, and the grants it made stay.
+  const id4 = (await call("POST", "/asupt/requests", { emp_no: "JFB09115", start_date: "2026-09-01", end_date: "2026-09-01", days: 1 }, asp2)).body.id;
+  await call("POST", "/officer/members", { original: "JFB09115", emp_no: "JFB09118", full_name: "Andre Clarke", rank: "Sgt." });
+  assert.equal((await call("GET", "/officer/requests")).body.grants.find((x) => x.id === id4).emp_no, "JFB09118");
+  await admin.query("delete from officers where email = 'asp2@example.com'");
+  assert.equal((await call("GET", "/asupt/members", undefined, asp2)).status, 401);
+  assert.equal((await call("GET", "/officer/requests")).body.grants.find((x) => x.id === id4).granted_name, "asp2@example.com");
+  assert.equal((await call("POST", `/officer/requests/${id4}/approve`, {})).status, 200);
+  assert.equal((await call("GET", "/officer/members/JFB09118")).body.member.entries[0].note, "Granted by asp2@example.com.");
+  await call("POST", "/officer/members", { original: "JFB09118", emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Sgt." });
+});
+
+await t("anyone signed in can change their own password, and is signed out everywhere else", async () => {
+  const pw = (body, tok = aspToken) => call("POST", "/auth/password", body, tok);
+  assert.equal((await pw({ current: "asp-pass-123", next: "short" })).status, 400);
+  assert.equal((await pw({ current: "asp-pass-123", next: "asp-pass-123" })).status, 400);
+  assert.equal((await pw({ current: "asp-pass-123", next: "asp@example.com" })).status, 400);
+  const wrong = await pw({ current: "nope", next: "a brand new pass" });
+  assert.deepEqual([wrong.status, wrong.body.error], [400, "Your current password isn't right."], "a wrong password doesn't sign them out");
+  assert.equal((await pw({ current: "x", next: "a brand new pass" }, "")).status, 401);
+  const ok = await pw({ current: "asp-pass-123", next: "a brand new pass" });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.role, "asupt");
+  assert.equal((await call("GET", "/auth/me", undefined, aspToken)).status, 401, "the old sign-in ends");
+  assert.equal((await call("GET", "/auth/me", undefined, ok.body.token)).status, 200, "this device stays signed in");
+  assert.equal((await call("POST", "/auth/sign-in", { email: "asp@example.com", password: "asp-pass-123" }, "")).status, 401);
+  assert.equal((await call("POST", "/auth/sign-in", { email: "asp@example.com", password: "a brand new pass" }, "")).status, 200);
+  const [{ cost }] = (await admin.query("select substr(pass_hash, 5, 2) as cost from officers where email = 'asp@example.com'")).rows;
+  assert.equal(cost, "12", "stored as bcrypt, cost 12");
+  await admin.query("delete from login_failures");
 });
 
 await t("a new password signs the officer out everywhere", async () => {

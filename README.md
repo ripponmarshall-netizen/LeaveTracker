@@ -4,6 +4,8 @@ A small web app for tracking **sick** and **departmental leave** in the Portland
 
 - **Members** type their employment number (JFB and the digits after it) and see their own record: days allowed, taken and left for each kind of leave, every spell of leave with its dates, and **the date and time the record was last updated**. On a shared computer the number isn't remembered unless they switch **Remember my number** on.
 - **The leave officer** (one account) signs in to add members, set each year's allowances and record leave. Every change moves the "updated" date the member sees.
+- **Assistant Superintendents** (one account each) sign in to grant departmental leave. A grant waits until the leave officer approves it; only then is it on the member's record.
+- **The Superintendent** signs in to a read-only overview of the whole Division: everyone's sick and departmental leave for a year, sorted any way, by station or by rank.
 
 The look is quiet and monochrome, in dark and light themes: neutral surfaces with hairline edges, and ink-coloured buttons for the one thing to do on each screen. There's no logo or crest; the mark is a plain calendar. Colour is kept for meaning only: red for sick leave, blue for departmental, amber for over or out of date, green for up to date. The spring animations and pull-down sheets come from the [Night Shift Calculator](https://github.com/ripponmarshall-netizen/night-shift-calculator). There's no build step: the files in this repo are the site.
 
@@ -11,7 +13,7 @@ The look is quiet and monochrome, in dark and light themes: neutral surfaces wit
 
 ## Try it first (demo mode)
 
-With `config.js` left empty the app runs a **demo** on your own device: five made-up members, saved in the browser only. Look up **JFB12034** (type `12034`; JFB is already there), or open **Leave officer** (the lock, top right) and sign in with any email and the password **demo**. A banner says it's a demo until the API address is in `config.js`.
+With `config.js` left empty the app runs a **demo** on your own device: five made-up members, saved in the browser only. Look up **JFB12034** (type `12034`; JFB is already there), or open **Staff sign in** (the lock, top right) with the password **demo** and the email **officer@demo** (leave officer), **asp@demo** (an Assistant Superintendent) or **supt@demo** (the Superintendent). A banner says it's a demo until the API address is in `config.js`.
 
 ---
 
@@ -22,21 +24,47 @@ It runs on **Neon** (Postgres), free plan: the project `flat-hall-77771182`, bra
 1. **The tables.** Already done for this project. For a fresh one: [console.neon.tech](https://console.neon.tech) → the project → **SQL Editor** → paste all of [`neon/schema.sql`](neon/schema.sql) → Run. It's safe to run again; it only adds what's missing.
 2. **The leave officer's login.** SQL Editor → run, with their email (lower case) and a long password used nowhere else:
    ```sql
-   insert into officers (email, pass_hash)
-   values ('officer@example.com', crypt('a long password', gen_salt('bf', 12)));
+   insert into officers (email, pass_hash, role)
+   values ('officer@example.com', crypt('a long password', gen_salt('bf', 12)), 'officer');
    ```
-   Only a scrambled (bcrypt) copy of the password is stored. If the editor keeps that query in its **History**, delete it there.
+   Only a scrambled (bcrypt) copy of the password is stored. If the editor keeps that query in its **History**, delete it there. The other staff accounts are under [Staff accounts](#staff-accounts) below.
 3. **Let GitHub deploy the API.** Neon console → your organisation's settings → **API keys** → create one, copy it. Then this repo → Settings → Secrets and variables → Actions → **New repository secret** → name `NEON_API_KEY`, paste the key → Add. Never paste it anywhere else.
 4. **Deploy.** Every push to `main` runs the tests, then (with that secret) deploys the API. Actions → the latest **CI** run → **deploy-api** → its summary shows the **API address**, like `https://br-soft-cloud-bet06gzh-api.compute….neon.tech`. To run it again without a change: Actions → CI → Re-run all jobs.
 5. **Point the site at it.** Open `config.js` → pencil icon → put that address in `api: ""` → commit. That's not a secret. Never put a database connection string (anything starting `postgres://`) in this repo; the tests fail if one appears.
 6. **Publish the site.** Repo → Settings → Pages → Deploy from a branch → `main`, `/ (root)` → Save. It appears at `https://ripponmarshall-netizen.github.io/LeaveTracker/` after a minute or two.
 7. **Add to Home Screen** on an iPhone (Share → Add to Home Screen) for the app icon: a calendar with a red (sick) and a blue (departmental) dot.
 
-**Changing the officer's password** (or after a lost phone): SQL Editor →
+**Changing a password:** anyone signed in taps **Change password** under their name (at least 10 characters). That signs them out on every other device. **A forgotten password or a lost phone:** SQL Editor →
 `update officers set pass_hash = crypt('new long password', gen_salt('bf', 12)) where email = 'officer@example.com';`
-That also signs the officer out on every device. A sign-in otherwise lasts 12 hours. After five wrong passwords, sign-in for that email waits 15 minutes.
+which also signs them out everywhere. A sign-in otherwise lasts 12 hours. After five wrong passwords, sign-in for that email waits 15 minutes.
 
 To check it: sign in as the leave officer, add yourself, then look yourself up from the front page.
+
+### Staff accounts
+
+Four kinds of people use the app, and the API checks which one on every request (the role is read from the database each time, so a change takes effect at once):
+
+| Who | Signs in? | Can |
+| --- | --- | --- |
+| Members | No | See their own record, by employment number |
+| **Leave officer** (`officer`) | Yes | Everything: members, allowances, leave, import, download, change log, **approving grants** |
+| **Assistant Superintendent** (`asupt`) | Yes | Grant departmental leave to any active member, for the leave officer to approve; see their own grants and what happened to them; withdraw one still waiting |
+| **Superintendent** (`supt`) | Yes | Look only: every member's sick and departmental leave, the grants, the change log, a spreadsheet download. Nothing can be changed |
+
+**Adding an account** (only once v2.7 is live: open the API address in a browser; it should say `"version":"2.7"`. Before that, the API treats any account as the leave officer). SQL Editor → run, with their email in lower case, their role, and how their name shows in the app:
+```sql
+insert into officers (email, pass_hash, role, name)
+values ('first.last@example.com', crypt('a long password', gen_salt('bf', 12)), 'asupt', 'Asst. Supt. F. Last');
+```
+Use `'supt'` for the Superintendent. The role must be given; an account without one isn't saved. Give each person their password privately and ask them to change it the first time they sign in (**Change password**, under their name). Delete the query from the editor's **History** afterwards.
+
+**Removing one** (retired, transferred): `delete from officers where email = 'first.last@example.com';` Their grants stay, with their name. **A new Assistant Superintendent in the same post** gets their own account; don't share one.
+
+**Granting departmental leave.** An Assistant Superintendent signs in, picks a member, puts in the dates (the days fill in; change them for half days) and an optional note for the leave officer, then **Send to the leave officer**. They see the member's departmental days left (counting anything still waiting) and are asked before sending leave that overlaps or goes over. They never see sick leave or the leave officer's notes.
+
+**Approving.** When grants are waiting, the leave officer sees **N grants of leave to approve** at the top of their area (and an **Approvals** button). Each shows who granted it, the note, the member's balance before and after, and any leave it overlaps. **Approve** puts it on the member's record at once, noted "Granted by Asst. Supt. …"; **Don't approve** needs a reason, which the Assistant Superintendent sees. **Decided** lists the last 100 decisions. Every step (sent, withdrawn, approved, not approved) is in the change log with who did it.
+
+**The Superintendent's overview.** Totals for the year (sick and departmental days and spells, grants waiting), then every active member with sick days and spells, departmental days, spells and days left, and the total. Sort by any column heading (click again to reverse), or with the sort menu on a phone; filter by station; search. **By station** / **By rank** adds up each group, with the average per member, which is the fairer comparison between stations of different sizes. Tap a member for their full record, read only. **Download as a spreadsheet** saves what's on screen, in that order.
 
 ### Employment numbers
 
@@ -78,7 +106,7 @@ Leave officer → **Download** → **Backup of everything** saves one file with 
 
 ### Change log
 
-Every change the leave officer makes is recorded: what changed, whose record, which officer (by sign-in email) and when. Leave officer → **Change log** shows them all, newest first; a member's own changes are under **History** in their record. A member's history follows them to a new number, and changes to someone who is later deleted stay in the full log. Changes are kept from v2.4 on; nothing before that was recorded. The log is written in the same step as the change, so a change can't be saved without it. Nobody can edit or clear it from the app.
+Every change the leave officer makes is recorded: what changed, whose record, which officer (by sign-in email) and when. So is every grant: sent and withdrawn by an Assistant Superintendent, approved or not by the leave officer. The Superintendent can read the log too. Leave officer → **Change log** shows them all, newest first; a member's own changes are under **History** in their record. A member's history follows them to a new number, and changes to someone who is later deleted stay in the full log. Changes are kept from v2.4 on; nothing before that was recorded. The log is written in the same step as the change, so a change can't be saved without it. Nobody can edit or clear it from the app.
 
 On the live database the API adds the change-log table itself the first time the leave officer signs in after v2.4 (it's also in [`neon/schema.sql`](neon/schema.sql)). If the leave officer's area ever says the change log couldn't be set up, run `neon/schema.sql` in the Neon SQL Editor.
 
@@ -103,7 +131,7 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 ## Privacy and security: read before going live
 
 1. **An employment number is an identifier, not a password, and JFB numbers are easy to guess.** Anyone who knows or guesses someone's number can see that person's leave, sick leave included. With a fixed pattern (JFB, a year, three digits) there are only about a thousand numbers per intake year, so a short script could try every number and collect the whole Division's records in minutes. Sick leave is health-related information, which Jamaica's Data Protection Act 2020 treats as sensitive. Before launch, decide with the Division whether that's acceptable. If it isn't, the usual fix is a short PIN per member, stored scrambled (hashed) like the officer's password and checked by the API, plus a limit on lookups: a moderate change to `neon/api.mjs` and the lookup screen. The API doesn't limit lookups yet.
-2. **What the public can do:** ask the API for one active member's record by its number. They can't list members, see inactive members, see the rank allowances or change anything. **The officer:** everything, after signing in. This is all in [`neon/api.mjs`](neon/api.mjs) and tested on every push (see Tests). Everything on a member's record is shown to that member, so never add officer-only notes to it.
+2. **What the public can do:** ask the API for one active member's record by its number. They can't list members, see inactive members, see the rank allowances or change anything. **The officer:** everything, after signing in. **Assistant Superintendents:** active members' names, ranks, stations and departmental leave, and their own grants; no sick leave, no notes, nothing saved to a record without the officer. **The Superintendent:** everything, read only, sick leave included, so their password matters as much as the officer's. This is all in [`neon/api.mjs`](neon/api.mjs) and tested on every push (see Tests). Everything on a member's record is shown to that member, so never add officer-only notes to it.
 3. **The API and the database both check what's saved:** the JFB number, names, dates in order, days in halves, allowances between 0 and 366. The officer's password is what protects the data: make it long and used nowhere else.
 4. **Only the API can reach the database.** Its connection string never leaves Neon (the Function is given it directly), and the key that signs sign-ins is made inside the database. Nothing secret is in this repo or the site.
 5. The site asks search engines not to index it (`noindex`).
@@ -117,13 +145,13 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 | --- | --- |
 | `index.html` | The page: applies the saved theme before first paint, loads `config.js` and `app.js` |
 | `config.js` | **The only file to edit:** the API address, who members should contact, number-pad setting |
-| `app.js` | The screens: lookup, a member's record, and the leave officer's area (members, rank allowances, leave, import, download, change log) |
+| `app.js` | The screens: lookup, a member's record, the leave officer's area (members, rank allowances, leave, import, download, change log, approvals), an Assistant Superintendent's grants, the Superintendent's overview, and Change password |
 | `ui.js` | Shared pieces ported from the Night Shift Calculator: cards, segmented control, counting numbers, dialogs, pull-down sheets, toasts, icons and the app's mark |
 | `data.js` | Talks to the API, or runs the on-device demo when `config.js` is empty |
-| `logic.js` | The ranks, dates, day counts, balances, allowances by rank, CSV and wording, including the change log's (no screen, no network) |
+| `logic.js` | The ranks, dates, day counts, balances, allowances by rank, the overview's totals and sorting, password rules, CSV and wording, including the change log's (no screen, no network) |
 | `styles.css` | Theme tokens (dark and light), spring easings and all styles |
 | `neon/schema.sql` | The database tables. Run in Neon's SQL Editor |
-| `neon/api.mjs` | The API: lookups, the officer's sign-in, and every change. Deployed to Neon by GitHub Actions |
+| `neon/api.mjs` | The API: lookups, staff sign-in and roles, every change, grants and approvals. Deployed to Neon by GitHub Actions |
 | `neon/test/` | Checks of the API, and of the app in a browser, against a local Postgres (tests only) |
 | `neon.ts`, `package.json` | What gets deployed to Neon, and the API's packages (not used by the site itself) |
 | `vendor/` | Preact + htm (rendering without a build step, MIT), kept in the repo so the site doesn't depend on a CDN |
@@ -133,9 +161,9 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 
 GitHub Actions runs these on every push (`.github/workflows/ci.yml`):
 
-- `node logic.test.js`: employment numbers, day counts, year rules, balances for both kinds, ranks, allowances by rank (giving out a year, changes following), CSV import, backups, Jamaica-time dates, wording.
-- `neon/test/api.test.mjs`: the API against Postgres with `neon/schema.sql`. Sign-in, forged and expired tokens, the public seeing one active member and nothing else, numbers, renumbering, rank allowances saved all together or not at all, import all or nothing, the change log (who, whose, what, when; following a new number; nothing logged when nothing changed or a change is refused; adding the table to an older database), a new password signing out everywhere, the sign-in lockout.
-- `neon/test/app.test.mjs`: the app's own `data.js` and screens in Chromium against that API. Signing in, adding, renumbering, rank allowances, a promotion, leave, import, backup and restore, the change log and a member's history, one month's leave as a spreadsheet, as the officer and the public, on a phone-sized and a computer-sized screen.
+- `node logic.test.js`: employment numbers, day counts, year rules, balances for both kinds, ranks, allowances by rank (giving out a year, changes following), CSV import, backups, Jamaica-time dates, wording, balances counting grants still waiting, password rules, the overview's totals, sorting and groups.
+- `neon/test/api.test.mjs`: the API against Postgres with `neon/schema.sql`. Sign-in, forged and expired tokens, the public seeing one active member and nothing else, numbers, renumbering, rank allowances saved all together or not at all, import all or nothing, the change log (who, whose, what, when; following a new number; nothing logged when nothing changed or a change is refused; adding the table to an older database), a new password signing out everywhere, the sign-in lockout, each role kept to its own part (and an account without a role refused), grants from sending to approval, rejection or withdrawal, changing your own password.
+- `neon/test/app.test.mjs`: the app's own `data.js` and screens in Chromium against that API. Signing in, adding, renumbering, rank allowances, a promotion, leave, import, backup and restore, the change log and a member's history, one month's leave as a spreadsheet, as the officer and the public, on a phone-sized and a computer-sized screen. Then the other staff: an Assistant Superintendent granting leave, the leave officer approving it, the Superintendent sorting and downloading the overview without being able to change anything, and Change password.
 
 Then, on `main` only, **deploy-api** puts the API live (see setup step 4).
 
