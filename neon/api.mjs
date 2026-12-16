@@ -14,15 +14,19 @@
                  waits for the leave officer; they see departmental leave
                  only, never sick leave or notes
      /supt/*     the Superintendent: reads everything, changes nothing
+   Staff remarks (v2.8) are the one thing everyone signed in can add: the
+   leave officer and the Superintendent anywhere, an Assistant
+   Superintendent on their own grants. They're never in the public lookup.
 
    Neon injects DATABASE_URL. The tables are in neon/schema.sql. */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import pg from "pg";
 import { attachDatabasePool } from "@neon/functions";
-import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText, rollOrNull, isValidRoll, ROLL_MAX, ROLE_KEYS, GRANT_KIND, checkPassword } from "../logic.js";
+import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText, rollOrNull, isValidRoll, ROLL_MAX, ROLE_KEYS, GRANT_KIND, checkPassword,
+  cleanRemark, checkRemark, canRemark } from "../logic.js";
 
-export const VERSION = "2.7";
+export const VERSION = "2.8";
 
 // Dates stay as "2026-03-05", not JS Dates; numeric columns come back as numbers.
 pg.types.setTypeParser(1082, (v) => v);
@@ -102,13 +106,26 @@ const SCHEMA = `
     decided_by text, decided_at timestamptz, reason text check (length(reason) <= 500), entry_id text);
   create index if not exists leave_requests_status on leave_requests (status, granted_at);
   create index if not exists leave_requests_by on leave_requests (granted_by, granted_at);
-  create index if not exists leave_requests_emp on leave_requests (emp_no);`;
+  create index if not exists leave_requests_emp on leave_requests (emp_no);
+  create table if not exists remarks (
+    id bigint generated always as identity primary key,
+    emp_no text not null references members (emp_no) on update cascade on delete cascade,
+    entry_id text references entries (id) on delete cascade,
+    request_id bigint references leave_requests (id) on delete cascade,
+    body text not null check (length(body) between 1 and 1000),
+    author_id bigint references officers (id) on delete set null,
+    author_email text not null, author_name text,
+    author_role text not null check (author_role in (${ROLE_KEYS.map((r) => `'${r}'`).join(", ")})),
+    created_at timestamptz not null default now());
+  create index if not exists remarks_emp on remarks (emp_no, created_at);
+  create index if not exists remarks_entry on remarks (entry_id);
+  create index if not exists remarks_request on remarks (request_id);`;
 let schemaP = null;
 const hasColumn = (table, col) => `exists (select 1 from information_schema.columns
   where table_schema = current_schema() and table_name = '${table}' and column_name = '${col}')`;
 const ensureSchema = () => (schemaP ??= (async () => {
   const { rows: [r] } = await pool.query(`select to_regclass('change_log') is not null as log,
-    to_regclass('leave_requests') is not null as grants,
+    to_regclass('leave_requests') is not null as grants, to_regclass('remarks') is not null as remarks,
     ${hasColumn("members", "uid")} as uid, ${hasColumn("members", "roll_order")} as roll,
     ${hasColumn("officers", "role")} as role, ${hasColumn("officers", "name")} as name`);
   if (Object.values(r).some((v) => !v)) await pool.query(SCHEMA);
@@ -541,10 +558,13 @@ app.get("/officer/log", readLog);
 /* ---------------------------------------------------- granted leave */
 /* Departmental leave an Assistant Superintendent has granted. It's not on
    the member's record until the leave officer approves it. */
+const REMARK_COLS = `id::int as id, emp_no, entry_id, request_id::int as request_id, body, author_email,
+  coalesce(author_name, author_email) as author_name, author_role, created_at`;
 const GRANT_SQL = `
   select r.id::int as id, r.emp_no, m.full_name as member_name, m.rank, m.station, r.kind, r.start_date, r.end_date, r.days,
     r.note, r.status, coalesce(r.granted_name, r.granted_email) as granted_name, r.granted_email, r.granted_at,
-    r.decided_by, r.decided_at, r.reason
+    r.decided_by, r.decided_at, r.reason,
+    (select coalesce(json_agg(x order by x.created_at, x.id), '[]') from (select ${REMARK_COLS} from remarks where request_id = r.id) x) as remarks
   from leave_requests r join members m on m.emp_no = r.emp_no`;
 /* Waiting ones, oldest first; or the latest decided (approved, not
    approved or withdrawn), newest first. */
@@ -631,6 +651,7 @@ app.post("/officer/requests/:id/approve", async (c) => {
     const entryId = idOf();
     await putEntry(t, r.emp_no, entryId, e);
     await t.query("update leave_requests set status = 'approved', decided_by = $2, decided_at = now(), entry_id = $3 where id = $1", [r.id, who, entryId]);
+    await t.query("update remarks set entry_id = $2 where request_id = $1", [r.id, entryId]); // they stay with the leave
     await logChange(t, who, m, "grant.approve", logText.grantApproved(e, grantedBy(r)));
     await touch(t, r.emp_no);
     return { emp_no: r.emp_no, entry_id: entryId };
@@ -659,5 +680,82 @@ app.get("/supt/members", async (c) => {
 });
 app.get("/supt/requests", async (c) => c.json({ grants: await grants(c.req.query("status")) }));
 app.get("/supt/log", readLog);
+
+/* --------------------------------------------------------- remarks */
+/* All of one member's remarks, oldest first: on their page, on each spell
+   of leave and on each grant. The leave officer and the Superintendent. */
+async function memberRemarks(c) {
+  const emp = empNo(c.req.param("emp"));
+  const { rows } = await pool.query(`select ${REMARK_COLS} from remarks where emp_no = $1 order by created_at, id`, [emp]);
+  return c.json({ remarks: rows });
+}
+app.get("/officer/members/:emp/remarks", memberRemarks);
+app.get("/supt/members/:emp/remarks", memberRemarks);
+
+/* Where a remark goes, checked: the member, and the leave or grant (with
+   the other half of the pair if there is one), plus what the log calls it. */
+async function remarkTarget(t, u, body) {
+  const emp = empNo(body?.emp_no);
+  const m = await lockMember(t, emp);
+  const entryId = body?.entry_id ? String(body.entry_id) : null;
+  const requestId = body?.request_id != null && body.request_id !== "" ? grantId(body.request_id) : null;
+  const place = requestId != null ? "grant" : entryId ? "entry" : "member";
+  if (!canRemark(u.role, place))
+    throw new Problem(403, u.role === "asupt" ? "You can remark on your own grants only." : "This account can't do that.");
+  if (requestId != null) {
+    const { rows: [r] } = await t.query("select * from leave_requests where id = $1 and emp_no = $2", [requestId, emp]);
+    if (!r || (u.role === "asupt" && String(r.granted_by) !== String(u.id))) throw new Problem(404, "That grant no longer exists. Reload.");
+    let on = r, grant = true;
+    if (r.entry_id) {
+      const { rows: [e] } = await t.query("select kind, start_date, end_date, days, certified from entries where id = $1", [r.entry_id]);
+      if (e) [on, grant] = [e, false];
+    }
+    return { m, entryId: r.entry_id, requestId, on, grant };
+  }
+  if (entryId) {
+    const { rows: [e] } = await t.query("select kind, start_date, end_date, days, certified from entries where id = $1 and emp_no = $2", [entryId, emp]);
+    if (!e) throw new Problem(404, "That leave no longer exists. Reload.");
+    // Leave that came from a grant: the remark shows on the grant too.
+    const { rows: [r] } = await t.query("select id from leave_requests where entry_id = $1", [entryId]);
+    return { m, entryId, requestId: r ? Number(r.id) : null, on: e, grant: false };
+  }
+  return { m, entryId: null, requestId: null, on: null, grant: false };
+}
+async function addRemark(c) {
+  const u = c.get("user");
+  const body = await c.req.json();
+  const why = checkRemark(body?.body);
+  if (why) throw bad(why);
+  const text = cleanRemark(body.body);
+  const remark = await tx(async (t) => {
+    const w = await remarkTarget(t, u, body);
+    const { rows: [r] } = await t.query(
+      `insert into remarks (emp_no, entry_id, request_id, body, author_id, author_email, author_name, author_role)
+       values ($1, $2, $3, $4, $5, $6, $7, $8) returning ${REMARK_COLS}`,
+      [w.m.emp_no, w.entryId, w.requestId, text, u.id, u.email, u.name, u.role]);
+    await logChange(t, u.email, w.m, "remark.add", logText.remarkAdded(w.on, text, w.grant));
+    return r;
+  });
+  return c.json({ remark });
+}
+// Only by whoever wrote it.
+async function deleteRemark(c) {
+  const u = c.get("user");
+  const id = /^[0-9]{1,15}$/.test(c.req.param("id")) ? Number(c.req.param("id")) : 0;
+  await tx(async (t) => {
+    const { rows: [r] } = await t.query("delete from remarks where id = $1 and author_id = $2 returning *", [id, u.id]);
+    if (!r) throw new Problem(404, "That remark is gone, or isn't yours to delete. Reload.");
+    const { rows: [m] } = await t.query("select uid, emp_no, full_name from members where emp_no = $1", [r.emp_no]);
+    let on = null, grant = false;
+    if (r.entry_id) on = (await t.query("select kind, start_date, end_date, days, certified from entries where id = $1", [r.entry_id])).rows[0] || null;
+    else if (r.request_id) [on, grant] = [(await t.query("select * from leave_requests where id = $1", [r.request_id])).rows[0] || null, true];
+    await logChange(t, u.email, m, "remark.delete", logText.remarkDeleted(on, r.body, grant));
+  });
+  return c.json({ ok: true });
+}
+for (const base of ["/officer", "/supt", "/asupt"]) {
+  app.post(`${base}/remarks`, addRemark);
+  app.delete(`${base}/remarks/:id`, deleteRemark);
+}
 
 export default app;

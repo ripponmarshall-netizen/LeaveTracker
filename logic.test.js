@@ -518,6 +518,26 @@ t("roles and grants: wording, balances, passwords", () => {
   assert.equal(L.checkPassword("a long password"), "");
 });
 
+t("remarks: who can remark where, tidying, checks, grouping, wording", () => {
+  assert.ok(L.canRemark("officer", "member") && L.canRemark("supt", "entry") && L.canRemark("asupt", "grant"));
+  assert.ok(!L.canRemark("asupt", "member") && !L.canRemark("asupt", "entry") && !L.canRemark(null, "grant") && !L.canRemark("officer", "elsewhere"));
+  assert.equal(L.cleanRemark("  Spoke to him\r\n\r\n\r\n\r\n  about   Mondays.\t "), "Spoke to him\n\nabout Mondays.");
+  assert.equal(L.checkRemark(" \n "), "Write the remark first.");
+  assert.equal(L.checkRemark("x".repeat(L.REMARK_MAX)), "");
+  assert.match(L.checkRemark("x".repeat(L.REMARK_MAX + 1)), /Keep it to 1000 characters \(this is 1001\)/);
+  const r = (id, at, extra = {}) => ({ id, created_at: `2026-12-0${at}T10:00:00Z`, entry_id: null, request_id: null, ...extra });
+  const g = L.groupRemarks([r(4, 3), r(1, 2, { entry_id: "e1" }), r(2, 1), r(3, 1, { request_id: 7 }), r(5, 4, { entry_id: "e1", request_id: 9 })]);
+  assert.deepEqual(g.member.map((x) => x.id), [2, 4]);
+  assert.deepEqual(g.entry.e1.map((x) => x.id), [1, 5], "an approved grant's remarks go with its leave");
+  assert.deepEqual(g.grant[7].map((x) => x.id), [3]);
+  assert.equal(g.grant[9], undefined);
+  const e = { kind: "departmental", start_date: "2026-12-21", end_date: "2026-12-22", days: 2 };
+  assert.equal(L.logText.remarkAdded(null, "Spoke to him\nabout it."), "Remark: “Spoke to him about it.”");
+  assert.equal(L.logText.remarkAdded(e, "Cover arranged."), "Remark on departmental leave, 21–22 Dec 2026 (2 days): “Cover arranged.”");
+  assert.equal(L.logText.remarkAdded(e, "OK", true), "Remark on the grant of departmental leave, 21–22 Dec 2026 (2 days): “OK”");
+  assert.equal(L.logText.remarkDeleted(null, "y".repeat(300)), `Deleted a remark: “${"y".repeat(197)}…”`);
+});
+
 t("the Superintendent's overview: who's taking the most, sorted and grouped", () => {
   const ent = (s, d) => [{ year: 2026, sick_days: s, dept_days: d }];
   const lv = (kind, a, b, days) => ({ id: a + kind, kind, start_date: a, end_date: b, days });

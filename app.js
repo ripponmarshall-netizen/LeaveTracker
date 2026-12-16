@@ -13,13 +13,15 @@ import {
   Field, Switch, Spinner, showToast, ToastHost, askConfirm, ConfirmHost, cx,
   LockIcon, XIcon, SearchIcon, PlusIcon, ArrowLeftIcon, LogoutIcon, RefreshIcon, CalendarIcon,
   ClockIcon, ShieldIcon, CheckIcon, TrashIcon, UploadIcon, DownloadIcon, ChevronIcon, MarkIcon, EyeIcon, EyeOffIcon, HistoryIcon,
+  RemarkIcon,
 } from "./ui.js";
+import { createContext, useContext } from "./vendor/preact-htm.js";
 import * as L from "./logic.js";
 import { api, DEMO, DEMO_PASSWORD, DEMO_ACCOUNTS } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.7";
+const VERSION = "2.8";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -538,8 +540,8 @@ function AdminView() {
     return html`<main class="lt-page lt-view"><${Card}><div class="lt-empty"><${Spinner} /></div><//></main>`;
   if (!user) return html`<${SignIn} />`;
   if (!me) return html`<${NotAdmin} user=${user} error=${loadErr} />`;
-  if (me.role === "asupt") return html`<${GrantArea} key=${me.email} me=${me} />`;
-  if (me.role === "supt") return html`<${OverviewArea} key=${me.email} me=${me} />`;
+  if (me.role === "asupt") return html`<${MeContext.Provider} value=${me}><${GrantArea} key=${me.email} me=${me} /><//>`;
+  if (me.role === "supt") return html`<${MeContext.Provider} value=${me}><${OverviewArea} key=${me.email} me=${me} /><//>`;
   if (me.role !== "officer") return html`<${NotAdmin} user=${user} />`;
 
   const active = (members || []).filter((m) => m.active);
@@ -554,7 +556,7 @@ function AdminView() {
   const yearOpts = [cy + 1, cy, cy - 1].map((y) => ({ v: y, l: String(y) }));
   const sortBy = (s) => setSort((cur) => (cur.key === s.key ? { key: s.key, dir: -cur.dir } : { key: s.key, dir: s.dir }));
 
-  return html`
+  return html`<${MeContext.Provider} value=${me}>
     <main class="lt-page lt-view is-admin">
       <${DemoBanner} admin />
       <${Card} class="lt-admin-side">
@@ -655,7 +657,7 @@ function AdminView() {
     ${logOpen && html`<${LogDialog} onClose=${() => setLogOpen(false)} />`}
     ${approving && html`<${ApprovalsDialog} members=${members || []} onClose=${() => { setApproving(false); loadGrants(); }}
         onDecided=${(emp) => { refreshOne(emp); loadGrants(); }} />`}
-  `;
+  <//>`;
 }
 
 function LogDialog({ onClose }) {
@@ -789,6 +791,7 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
   // Set when the officer saves a new rank (a promotion): the Allowance tab
   // then offers the new rank's allowance.
   const [promoted, setPromoted] = useState(false);
+  const rm = useRemarks(member.emp_no);
   useEffect(() => {
     if (!jump) return;
     setYear(jump.year);
@@ -830,8 +833,10 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
         </button>
         ${sum.entries.length
           ? html`<div class="lt-list">${sum.entries.map((e, i) => html`<${AnimatedRow} key=${e.id} index=${i} leaving=${leaving.includes(e.id)}>
-              <${EntryRow} e=${e} withYear onClick=${() => onEditLeave(e)} /><//>`)}</div>`
+              <${EntryRow} e=${e} withYear onClick=${() => onEditLeave(e)} />
+              <${EntryRemarks} rm=${rm} emp=${member.emp_no} e=${e} /><//>`)}</div>`
           : html`<div class="lt-empty">No leave recorded in ${year}.</div>`}
+        <${MemberRemarks} rm=${rm} member=${member} />
       </div>`}
       ${tab === "allowance" && html`<div key=${"a" + year} class="lt-swap">
         <${AllowanceForm} member=${member} rankAllowance=${rankAllowance} year=${year} promoted=${promoted}
@@ -1508,6 +1513,136 @@ function PasswordDialog({ me, onClose }) {
   <//>`;
 }
 
+/* ------------------------------------------------------------ remarks */
+/* Who's signed in ({ email, role, name }), for remarks: who may add one
+   where, and which are theirs to delete. */
+const MeContext = createContext(null);
+
+/* One member's remarks, loaded when their sheet opens, kept up to date as
+   remarks are added and deleted: { list, groups, error, add, drop, reload }. */
+function useRemarks(emp) {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState("");
+  const reload = async () => {
+    setError("");
+    try {
+      setList(await api.memberRemarks(emp));
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+  useEffect(() => {
+    setList(null);
+    reload();
+  }, [emp]);
+  const groups = useMemo(() => L.groupRemarks(list || []), [list]);
+  return {
+    list, groups, error, reload,
+    add: (r) => setList((x) => [...(x || []), r]),
+    drop: (id) => setList((x) => (x || []).filter((r) => r.id !== id)),
+  };
+}
+/* Under one spell of leave. */
+function EntryRemarks({ rm, emp, e }) {
+  if (rm.list == null) return null;
+  return html`<div class="lt-entry-remarks">
+    <${RemarkThread} items=${rm.groups.entry[e.id] || []} to=${{ emp_no: emp, entry_id: e.id }} place="entry" onAdd=${rm.add} onDelete=${rm.drop} />
+  </div>`;
+}
+/* On the member's page: about them, not one spell of leave. */
+function MemberRemarks({ rm, member }) {
+  const me = useContext(MeContext);
+  const first = member.full_name.split(" ")[0];
+  return html`<section class="lt-member-remarks" aria-label=${`Remarks on ${member.full_name}`}>
+    <div class="lt-member-remarks-head">
+      <${RemarkIcon} size=${15} />
+      <div>
+        <div class="lt-member-remarks-title">Remarks on ${first}</div>
+        <div class="lt-hint" style="margin:0">About ${first} as a whole, not one spell of leave. Staff only: ${first} never sees remarks.</div>
+      </div>
+    </div>
+    ${rm.list == null
+      ? rm.error
+        ? html`<div class="lt-error" role="alert">${rm.error} <button type="button" class="lt-link" onClick=${rm.reload}>Try again</button></div>`
+        : html`<div class="lt-empty" aria-label="Loading remarks"><${Spinner} /></div>`
+      : html`<${RemarkThread} flat items=${rm.groups.member} to=${{ emp_no: member.emp_no }} place="member" onAdd=${rm.add} onDelete=${rm.drop}
+          empty=${L.canRemark(me?.role, "member") ? "" : "No remarks."} />`}
+  </section>`;
+}
+
+/* Staff remarks on one thing (a member's page, a spell of leave or a
+   grant), oldest first, with who wrote each and when. Whoever may remark
+   there can add one; only the writer can delete theirs. Members never see
+   them. `to`: { emp_no, entry_id?, request_id? }. `flat`: always open, no
+   toggle (the member's page). */
+function RemarkThread({ items, to, place, onAdd, onDelete, flat, empty = "" }) {
+  const me = useContext(MeContext);
+  const can = L.canRemark(me?.role, place);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const n = items.length;
+  if (!flat && !n && !can) return null;
+  const add = async (ev) => {
+    ev.preventDefault();
+    const why = L.checkRemark(text);
+    if (why) return setError(why);
+    setBusy("add");
+    setError("");
+    try {
+      onAdd(await api.addRemark(to, text));
+      setText("");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const del = async (r) => {
+    const quote = r.body.length > 140 ? r.body.slice(0, 137).trim() + "…" : r.body;
+    if (!(await askConfirm({ title: "Delete this remark?", body: `“${quote}” The change log keeps a note that it was deleted.`, confirmLabel: "Delete", danger: true }))) return;
+    setBusy(`d${r.id}`);
+    setError("");
+    try {
+      await api.deleteRemark(r.id);
+      onDelete(r.id);
+      showToast("Remark deleted");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const body = html`
+    ${n > 0 && html`<ul class="lt-remark-list">${items.map((r) => html`<li key=${r.id} class="lt-remark">
+      <div class="lt-remark-meta">
+        <span class="lt-remark-who"><b>${r.author_name}</b>${r.author_name.includes("@") && L.ROLES[r.author_role] ? ` (${L.ROLES[r.author_role].label.toLowerCase()})` : ""} · ${L.fmtStamp(r.created_at)}</span>
+        ${me && r.author_email === me.email && html`<button type="button" class="lt-link lt-remark-del" disabled=${!!busy}
+          aria-label="Delete this remark" onClick=${() => del(r)}>${busy === `d${r.id}` ? "Deleting…" : "Delete"}</button>`}
+      </div>
+      <div class="lt-remark-body">${r.body}</div>
+    </li>`)}</ul>`}
+    ${!n && !can && empty && html`<div class="lt-hint" style="margin:4px 0 0">${empty}</div>`}
+    ${can && html`<form class="lt-remark-form" onSubmit=${add} novalidate>
+      <textarea class="lt-input" rows="2" maxlength=${L.REMARK_MAX} placeholder="Add a remark…" aria-label="New remark" value=${text}
+        onInput=${(ev) => { setText(ev.currentTarget.value); setError(""); }} />
+      <div class="lt-remark-foot">
+        <span class="lt-hint">${flat ? "" : "Staff only. The member never sees remarks."}</span>
+        <button type="submit" class="lt-btn is-sm" disabled=${busy === "add" || !text.trim()}>
+          ${busy === "add" ? html`<${Spinner} /> Adding…` : "Add remark"}</button>
+      </div>
+    </form>`}
+    ${error && html`<div class="lt-error" role="alert" style="margin-top:6px">${error}</div>`}`;
+  if (flat) return html`<div class="lt-remarks is-flat">${body}</div>`;
+  return html`<div class=${cx("lt-remarks", open && "is-open")}>
+    <button type="button" class=${cx("lt-remarks-toggle", n && "has-some")} aria-expanded=${open ? "true" : "false"} onClick=${() => setOpen((o) => !o)}>
+      <${RemarkIcon} size=${13} /><span>${n ? plural(n, "remark") : "Add a remark"}</span><${ChevronIcon} size=${10} dir=${open ? "up" : "down"} />
+    </button>
+    <${Collapse} open=${open}><div class="lt-remarks-body">${body}</div><//>
+  </div>`;
+}
+
 /* ------------------------------------------------------ granted leave */
 const lower1 = (s) => (s ? s[0].toLowerCase() + s.slice(1) : "");
 const unique = (xs) => [...new Set(xs.filter(Boolean))];
@@ -1536,6 +1671,7 @@ function ApprovalsButton({ grants, onClick }) {
    waits) or "view" (read only). `member` (the officer's copy) adds their
    balance and any leave it overlaps. */
 function GrantCard({ g, mode = "view", member, onDone }) {
+  const [remarks, setRemarks] = useState(g.remarks || []);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState("");
@@ -1620,6 +1756,8 @@ function GrantCard({ g, mode = "view", member, onDone }) {
     ${balance && html`<div class="lt-grant-bal">${balance}</div>`}
     ${clash && html`<div class="lt-grant-warn">Overlaps ${lower1(L.leaveText(clash))}, already on their record.</div>`}
     ${mode === "approve" && member === undefined && html`<div class="lt-grant-warn">This member isn't in the list. Reload to check they're still here.</div>`}
+    <${RemarkThread} items=${remarks} to=${{ emp_no: g.emp_no, request_id: g.id }} place="grant"
+      onAdd=${(r) => setRemarks((x) => [...x, r])} onDelete=${(id) => setRemarks((x) => x.filter((r) => r.id !== id))} />
     ${mode === "approve" && html`
       <${Collapse} open=${rejecting}>
         <${Field} label="Why not? The Assistant Superintendent sees this.">
@@ -2076,6 +2214,7 @@ function OverviewRow({ r, pos, sortKey, onOpen }) {
 /* One member's record, read only (the Superintendent). */
 function ViewSheet({ member, initialYear, onClose }) {
   const [year, setYear] = useState(initialYear);
+  const rm = useRemarks(member.emp_no);
   const years = useMemo(() => yearChoices(L.yearsFor(member), year), [member, year]);
   const sum = L.summarise(member, year);
   const joined = L.joinYear(member.emp_no);
@@ -2099,10 +2238,12 @@ function ViewSheet({ member, initialYear, onClose }) {
       <div key=${year} class="lt-swap">
         <${Balances} sum=${sum} year=${year} compact />
         ${sum.entries.length
-          ? html`<div class="lt-list" style="margin-top:6px">${sum.entries.map((e, i) => html`<${AnimatedRow} key=${e.id} index=${i}><${EntryRow} e=${e} withYear /><//>`)}</div>`
+          ? html`<div class="lt-list" style="margin-top:6px">${sum.entries.map((e, i) => html`<${AnimatedRow} key=${e.id} index=${i}>
+              <${EntryRow} e=${e} withYear /><${EntryRemarks} rm=${rm} emp=${member.emp_no} e=${e} /><//>`)}</div>`
           : html`<div class="lt-empty">No leave recorded in ${year}.</div>`}
       </div>
-      <p class="lt-hint" style="margin:12px 0 0">Read only. Changes are made by the leave officer.</p>
+      <${MemberRemarks} rm=${rm} member=${member} />
+      <p class="lt-hint" style="margin:12px 0 0">Read only, apart from remarks. Changes are made by the leave officer.</p>
     `}
   <//>`;
 }

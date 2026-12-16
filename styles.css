@@ -2444,6 +2444,137 @@ button.lt-entry:active {
   }
 }
 
+/* --------------------------------------------------------- remarks */
+/* Staff remarks: under a spell of leave (the line between entries moves
+   below them), on a grant, and on a member's page. */
+.lt-entry:has(+ .lt-entry-remarks) {
+  padding-bottom: 2px;
+  border-bottom: none;
+}
+.lt-entry-remarks {
+  padding: 0 0 9px 19px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.lt-list > :last-child .lt-entry-remarks {
+  border-bottom: none;
+}
+.lt-remarks-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: -7px;
+  padding: 4px 8px 4px 7px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-faint);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.lt-remarks-toggle.has-some {
+  color: var(--ink-dim);
+}
+.lt-remarks-toggle svg:last-child {
+  opacity: 0.7;
+}
+.lt-remarks-body {
+  padding: 4px 0 2px;
+}
+.lt-remark-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lt-remark {
+  padding: 9px 11px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--tile);
+}
+.lt-remark-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-faint);
+}
+.lt-remark-who {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lt-remark-meta b {
+  color: var(--ink-dim);
+  font-weight: 600;
+}
+.lt-remark-del {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.lt-remark-body {
+  margin-top: 3px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lt-remark-form {
+  margin-top: 8px;
+}
+.lt-remark-form textarea {
+  min-height: 62px;
+  resize: vertical;
+}
+.lt-remark-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+.lt-remark-foot .lt-hint {
+  margin: 0;
+}
+.lt-remark-foot .lt-btn {
+  flex-shrink: 0;
+}
+.lt-member-remarks {
+  margin-top: 18px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line-soft);
+}
+.lt-member-remarks-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-bottom: 10px;
+  color: var(--ink-dim);
+}
+.lt-member-remarks-head svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.lt-member-remarks-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.lt-grant .lt-remarks {
+  margin: 0 0 8px;
+}
+@media (hover: hover) {
+  .lt-remarks-toggle:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+}
+
 /* ======================================================= wider screens */
 @media (min-width: 760px) {
   .lt-head-btn {

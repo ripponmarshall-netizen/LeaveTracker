@@ -3,7 +3,8 @@
    Tracker API, a Neon Function next to the Postgres database (neon/api.mjs).
    Without it the app runs a demo on this device only (made-up members, kept
    in localStorage), so it can be tried before Neon is set up. */
-import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear, logText, rollOrNull, sortMembers, GRANT_KIND, checkEntry } from "./logic.js";
+import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear, logText, rollOrNull, sortMembers, GRANT_KIND, checkEntry,
+  cleanRemark, checkRemark, canRemark } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
 const API = String(cfg.api || "").replace(/\/+$/, "");
@@ -92,6 +93,25 @@ const shapeGrant = (r) => ({
   decided_by: r.decided_by || "",
   decided_at: asISO(r.decided_at),
   reason: r.reason || "",
+  remarks: (r.remarks || []).map(shapeRemark),
+});
+/* A staff remark (never shown to the member). */
+const shapeRemark = (r) => ({
+  id: Number(r.id),
+  emp_no: r.emp_no,
+  entry_id: r.entry_id || null,
+  request_id: r.request_id == null ? null : Number(r.request_id),
+  body: r.body || "",
+  author_email: r.author_email || "",
+  author_name: r.author_name || r.author_email || "",
+  author_role: r.author_role || "",
+  created_at: asISO(r.created_at),
+});
+/* Where a remark goes: { emp_no, entry_id?, request_id? }. */
+const remarkTarget = (to) => ({
+  emp_no: normaliseEmpNo(to.emp_no),
+  entry_id: to.entry_id || undefined,
+  request_id: to.request_id ?? undefined,
 });
 /* A member as an Assistant Superintendent sees them: departmental leave
    only, and grants still waiting. */
@@ -139,6 +159,8 @@ function setToken(t) {
 }
 /* The read-only calls the Superintendent shares with the leave officer. */
 const readBase = () => (readToken()?.role === "supt" ? "/supt" : "/officer");
+/* Remarks: everyone signed in, each under their own role. */
+const roleBase = () => ({ supt: "/supt", asupt: "/asupt" })[readToken()?.role] || "/officer";
 async function call(method, path, body, { officer = true } = {}) {
   const headers = { "content-type": "application/json" };
   if (officer) {
@@ -292,6 +314,21 @@ const neonBackend = {
   async overviewMembers() {
     return (await call("GET", "/supt/members")).members.map(shape);
   },
+
+  /* ----- remarks (staff only) ----- */
+  /* All of one member's remarks, oldest first (leave officer, Superintendent).
+     A grant's own come with it from listGrants() and myGrants(). */
+  async memberRemarks(empNo) {
+    return (await call("GET", `${readBase()}/members/${enc(empNo)}/remarks`)).remarks.map(shapeRemark);
+  },
+  /* `to`: { emp_no } for their page, plus entry_id (a spell of leave) or
+     request_id (a grant). Returns the remark as saved. */
+  async addRemark(to, body) {
+    return shapeRemark((await call("POST", `${roleBase()}/remarks`, { ...remarkTarget(to), body })).remark);
+  },
+  async deleteRemark(id) {
+    await call("DELETE", `${roleBase()}/remarks/${enc(id)}`);
+  },
 };
 
 /* The stored rank table, keeping only ranks still on the list. */
@@ -312,6 +349,7 @@ const DEMO_RANKS_KEY = "lt:demo:v4:ranks";
 const SESSION_KEY = "lt:demo:session";
 const DEMO_LOG_KEY = "lt:demo:v4:log";
 const DEMO_GRANTS_KEY = "lt:demo:v4:grants";
+const DEMO_REMARKS_KEY = "lt:demo:v4:remarks";
 /* In the demo the email picks the role: asp… an Assistant Superintendent,
    supt… the Superintendent, anything else the leave officer. */
 export const DEMO_ACCOUNTS = { officer: "officer@demo", asupt: "asp@demo", supt: "supt@demo" };
@@ -417,6 +455,26 @@ function loadGrants() {
 function saveGrants(g) {
   localStorage.setItem(DEMO_GRANTS_KEY, JSON.stringify(g));
 }
+/* The demo's remarks: one on a member's page and one on a waiting grant. */
+function loadRemarks() {
+  try {
+    const v = JSON.parse(localStorage.getItem(DEMO_REMARKS_KEY));
+    if (Array.isArray(v)) return v;
+  } catch {}
+  const hours = (h) => new Date(Date.now() - h * 3600000).toISOString();
+  const asp = demoAccount(DEMO_ACCOUNTS.asupt);
+  const r = [
+    { id: 1, emp_no: "JFB21056", entry_id: null, request_id: null, body: "Two spells of sick leave this year, both certified. Spoke to her on return; no concerns.",
+      author_email: DEMO_ACCOUNTS.officer, author_name: DEMO_ACCOUNTS.officer, author_role: "officer", created_at: hours(30) },
+    { id: 2, emp_no: "JFB19015", entry_id: null, request_id: 1, body: "Cover arranged with Port Antonio's B watch.",
+      author_email: asp.email, author_name: asp.name, author_role: "asupt", created_at: hours(40) },
+  ];
+  saveRemarks(r);
+  return r;
+}
+function saveRemarks(r) {
+  localStorage.setItem(DEMO_REMARKS_KEY, JSON.stringify(r));
+}
 const demoUser = () => {
   try {
     return JSON.parse(sessionStorage.getItem(SESSION_KEY));
@@ -425,9 +483,9 @@ const demoUser = () => {
   }
 };
 /* With the member's current name, rank and station, as the API joins them. */
-function withMember(g, list = load()) {
+function withMember(g, list = load(), remarks = loadRemarks()) {
   const m = list.find((x) => x.emp_no === g.emp_no);
-  return shapeGrant({ ...g, member_name: m?.full_name, rank: m?.rank, station: m?.station });
+  return shapeGrant({ ...g, member_name: m?.full_name, rank: m?.rank, station: m?.station, remarks: remarks.filter((r) => r.request_id === g.id) });
 }
 function demoGrant(id) {
   const all = loadGrants();
@@ -503,6 +561,10 @@ const demoBackend = {
       Object.assign(m, fields);
       touch(m);
       demoLog(m, "member.edit", logText.memberChanged(before, m));
+      if (emp_no !== original) {
+        saveGrants(loadGrants().map((g) => (g.emp_no === original ? { ...g, emp_no } : g)));
+        saveRemarks(loadRemarks().map((r) => (r.emp_no === original ? { ...r, emp_no } : r)));
+      }
     } else {
       const m = { uid: uid(), ...fields, entitlements: [], entries: [] };
       touch(m);
@@ -517,6 +579,8 @@ const demoBackend = {
     const list = load(), m = list.find((x) => x.emp_no === empNo);
     if (m) demoLog(m, "member.delete", logText.memberDeleted(m, m.entries.filter((e) => KINDS[e.kind]).length));
     save(list.filter((x) => x.emp_no !== empNo));
+    saveGrants(loadGrants().filter((g) => g.emp_no !== empNo));
+    saveRemarks(loadRemarks().filter((r) => r.emp_no !== empNo));
   },
   async saveAllowance(empNo, year, days) {
     await wait(250);
@@ -569,6 +633,7 @@ const demoBackend = {
       m.entries = m.entries.filter((e) => e.id !== id);
       touch(m);
       save(list);
+      saveRemarks(loadRemarks().filter((r) => r.entry_id !== id));
     }
   },
   async importMembers(rows) {
@@ -627,7 +692,8 @@ const demoBackend = {
     await wait(200);
     const me = demoUser()?.email;
     const list = load();
-    return loadGrants().filter((g) => g.granted_email === me).reverse().map((g) => withMember(g, list));
+    const remarks = loadRemarks();
+    return loadGrants().filter((g) => g.granted_email === me).reverse().map((g) => withMember(g, list, remarks));
   },
   async sendGrant(empNo, e) {
     await wait(300);
@@ -654,10 +720,10 @@ const demoBackend = {
   },
   async listGrants({ status = "pending" } = {}) {
     await wait(200);
-    const list = load(), all = loadGrants();
+    const list = load(), all = loadGrants(), remarks = loadRemarks();
     if (status === "decided")
-      return all.filter((g) => g.status !== "pending").sort((a, b) => (a.decided_at < b.decided_at ? 1 : -1)).map((g) => withMember(g, list));
-    return all.filter((g) => g.status === "pending").map((g) => withMember(g, list));
+      return all.filter((g) => g.status !== "pending").sort((a, b) => (a.decided_at < b.decided_at ? 1 : -1)).map((g) => withMember(g, list, remarks));
+    return all.filter((g) => g.status === "pending").map((g) => withMember(g, list, remarks));
   },
   async approveGrant(id) {
     await wait(300);
@@ -673,6 +739,7 @@ const demoBackend = {
     save(list);
     Object.assign(g, { status: "approved", decided_by: demoUser()?.email || "demo", decided_at: new Date().toISOString(), entry_id });
     saveGrants(all);
+    saveRemarks(loadRemarks().map((r) => (r.request_id === g.id ? { ...r, entry_id } : r)));
     demoLog(m, "grant.approve", logText.grantApproved(row, by));
     return { emp_no: m.emp_no, entry_id };
   },
@@ -688,12 +755,58 @@ const demoBackend = {
   async overviewMembers() {
     return demoBackend.listMembers();
   },
+  async memberRemarks(empNo) {
+    await wait(200);
+    return loadRemarks().filter((r) => r.emp_no === empNo).map(shapeRemark);
+  },
+  /* The same checks as the API's. */
+  async addRemark(to, body) {
+    await wait(250);
+    const u = await demoBackend.whoAmI();
+    const why = checkRemark(body);
+    if (why) throw new AppError(why);
+    const t = remarkTarget(to);
+    const m = load().find((x) => x.emp_no === t.emp_no);
+    if (!m) throw new AppError("That member no longer exists. Reload the list.");
+    const place = t.request_id != null ? "grant" : t.entry_id ? "entry" : "member";
+    if (!canRemark(u.role, place)) throw new AppError(u.role === "asupt" ? "You can remark on your own grants only." : "This account can't do that.");
+    let entry_id = t.entry_id || null, request_id = t.request_id ?? null, on = null, grant = false;
+    if (request_id != null) {
+      const g = loadGrants().find((x) => x.id === +request_id && x.emp_no === m.emp_no);
+      if (!g || (u.role === "asupt" && g.granted_email !== u.email)) throw new AppError("That grant no longer exists. Reload.");
+      entry_id = g.entry_id || null;
+      on = (entry_id && m.entries.find((e) => e.id === entry_id)) || g;
+      grant = on === g;
+    } else if (entry_id) {
+      on = m.entries.find((e) => e.id === entry_id);
+      if (!on) throw new AppError("That leave no longer exists. Reload.");
+      request_id = loadGrants().find((g) => g.entry_id === entry_id)?.id ?? null;
+    }
+    const all = loadRemarks();
+    const r = { id: (all[all.length - 1]?.id || 0) + 1, emp_no: m.emp_no, entry_id, request_id, body: cleanRemark(body),
+      author_email: u.email, author_name: u.name || u.email, author_role: u.role, created_at: new Date().toISOString() };
+    saveRemarks([...all, r]);
+    demoLog(m, "remark.add", logText.remarkAdded(on, r.body, grant));
+    return shapeRemark(r);
+  },
+  async deleteRemark(id) {
+    await wait(200);
+    const all = loadRemarks();
+    const r = all.find((x) => x.id === +id && x.author_email === demoUser()?.email);
+    if (!r) throw new AppError("That remark is gone, or isn't yours to delete. Reload.");
+    saveRemarks(all.filter((x) => x !== r));
+    const m = load().find((x) => x.emp_no === r.emp_no);
+    const g = r.request_id != null && loadGrants().find((x) => x.id === r.request_id);
+    const on = (r.entry_id && m?.entries.find((e) => e.id === r.entry_id)) || g || null;
+    demoLog(m, "remark.delete", logText.remarkDeleted(on, r.body, !!on && on === g));
+  },
   /* Demo only: put the made-up members back. */
   async reset() {
     localStorage.removeItem(DEMO_KEY);
     localStorage.removeItem(DEMO_RANKS_KEY);
     localStorage.removeItem(DEMO_LOG_KEY);
     localStorage.removeItem(DEMO_GRANTS_KEY);
+    localStorage.removeItem(DEMO_REMARKS_KEY);
   },
 };
 

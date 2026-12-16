@@ -9,13 +9,14 @@ const url = process.env.DATABASE_URL;
 if (!url || /neon\.tech/.test(url)) throw new Error("Set DATABASE_URL to a throwaway local Postgres.");
 const admin = new pg.Client({ connectionString: url });
 await admin.connect();
-await admin.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log, leave_requests cascade");
+await admin.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log, leave_requests, remarks cascade");
 await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
 await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8")); // runs twice safely
 // As a database from before v2.4: no change log, no fixed member ids, no
-// place on the nominal roll (v2.6), no roles or granted leave (v2.7). The
-// API adds them itself, and the account already there is the leave officer.
-await admin.query("drop table change_log, leave_requests; alter table members drop column uid, drop column roll_order");
+// place on the nominal roll (v2.6), no roles or granted leave (v2.7), no
+// remarks (v2.8). The API adds them itself, and the account already there
+// is the leave officer.
+await admin.query("drop table remarks, change_log, leave_requests; alter table members drop column uid, drop column roll_order");
 await admin.query("alter table officers drop column role, drop column name");
 await admin.query("insert into officers (email, pass_hash) values ('officer@example.com', crypt('secret123', gen_salt('bf', 4)))");
 
@@ -39,7 +40,8 @@ await t("CORS and the front door", async () => {
   assert.equal(pre.headers.get("access-control-allow-origin"), "*");
   const front = (await call("GET", "/")).body;
   assert.equal(front.ok, true);
-  assert.equal(front.version, "2.7");
+  assert.equal(front.version, "2.8");
+  assert.equal((await admin.query("select to_regclass('remarks') is not null as ok")).rows[0].ok, true, "remarks added too");
   const [cols] = (await admin.query("select count(*)::int n from information_schema.columns where table_name = 'officers' and column_name in ('role', 'name')")).rows;
   assert.equal(cols.n, 2, "the front door brings an older database up to date, so accounts with a role can be added after a deploy");
 });
@@ -443,6 +445,100 @@ await t("granted leave: an Assistant Superintendent grants it, the leave officer
   assert.equal((await call("POST", `/officer/requests/${id4}/approve`, {})).status, 200);
   assert.equal((await call("GET", "/officer/members/JFB09118")).body.member.entries[0].note, "Granted by asp2@example.com.");
   await call("POST", "/officer/members", { original: "JFB09118", emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Sgt." });
+});
+
+await t("remarks: staff only, each role where it may, kept with the leave, deleted only by whoever wrote them", async () => {
+  const supt = (await call("POST", "/auth/sign-in", { email: "supt@example.com", password: "supt-pass-123" }, "")).body.token;
+  const add = (base, b, tok) => call("POST", `/${base}/remarks`, b, tok);
+  const before = (await call("GET", "/officer/members/JFB14027")).body.member;
+  const sick = before.entries.find((e) => e.kind === "sick");
+  const andre = (await call("GET", "/officer/members/JFB09115")).body.member.entries[0];
+
+  // The leave officer: on the member's page and on a spell of leave.
+  const r1 = await add("officer", { emp_no: "14027", body: "  Spoke to her  about\r\n\r\n\r\nthe pattern.  " });
+  assert.equal(r1.status, 200);
+  assert.deepEqual([r1.body.remark.body, r1.body.remark.author_role, r1.body.remark.author_name, r1.body.remark.entry_id, r1.body.remark.request_id],
+    ["Spoke to her about\n\nthe pattern.", "officer", "officer@example.com", null, null], "tidied, line breaks kept; no name: their email");
+  const r2 = (await add("officer", { emp_no: "JFB14027", entry_id: sick.id, body: "Cert seen." })).body.remark;
+  assert.deepEqual([r2.entry_id, r2.request_id], [sick.id, null]);
+  assert.equal((await add("officer", { emp_no: "JFB14027", body: " \n " })).status, 400, "empty");
+  assert.equal((await add("officer", { emp_no: "JFB14027", body: "x".repeat(1001) })).status, 400, "too long");
+  assert.equal((await add("officer", { emp_no: "JFB14027", entry_id: "nope", body: "x" })).status, 404);
+  assert.equal((await add("officer", { emp_no: "JFB14027", entry_id: andre.id, body: "x" })).status, 404, "not someone else's leave");
+  assert.equal((await add("officer", { emp_no: "JFB99999", body: "x" })).status, 404);
+  assert.equal((await add("officer", { emp_no: "123", body: "x" })).status, 400);
+
+  // The Superintendent: anywhere too, the one thing they can add.
+  const r3 = (await add("supt", { emp_no: "JFB14027", body: "Noted." }, supt)).body.remark;
+  assert.deepEqual([r3.author_role, r3.author_name, r3.author_email], ["supt", "Supt. A. Wildman", "supt@example.com"]);
+  assert.equal((await add("officer", { emp_no: "JFB14027", body: "x" }, supt)).status, 403, "only under their own role");
+
+  // An Assistant Superintendent: on their own grants, nowhere else.
+  assert.equal((await add("asupt", { emp_no: "JFB14027", body: "x" }, aspToken)).status, 403);
+  assert.equal((await add("asupt", { emp_no: "JFB14027", entry_id: sick.id, body: "x" }, aspToken)).status, 403);
+  const theirs = (await call("GET", "/asupt/requests", undefined, aspToken)).body.grants;
+  const rejected = theirs.find((g) => g.status === "rejected"), approved = theirs.find((g) => g.status === "approved");
+  assert.equal((await add("asupt", { emp_no: "JFB14027", request_id: rejected.id, body: "Moved it to September." }, aspToken)).status, 200);
+  const onApproved = (await add("asupt", { emp_no: "JFB14027", request_id: approved.id, body: "Thanks." }, aspToken)).body.remark;
+  const approvedEntry = before.entries.find((e) => e.note === "Granted by Asst. Supt. E. Brown.");
+  assert.deepEqual([onApproved.request_id, onApproved.entry_id], [approved.id, approvedEntry.id], "a remark on an approved grant is on its leave too");
+  const [{ id: others }] = (await admin.query("select id::int from leave_requests where emp_no = 'JFB09115'")).rows;
+  assert.equal((await add("asupt", { emp_no: "JFB09115", request_id: others, body: "x" }, aspToken)).status, 404, "not another's grant");
+  assert.equal((await add("asupt", { emp_no: "JFB09115", request_id: rejected.id, body: "x" }, aspToken)).status, 404, "a grant goes with its member");
+
+  // A grant's remarks: with the grant everywhere, and carried to the leave when it's approved.
+  const id5 = (await call("POST", "/asupt/requests", { emp_no: "JFB14027", start_date: "2026-10-05", end_date: "2026-10-06", days: 2 }, aspToken)).body.id;
+  await add("asupt", { emp_no: "JFB14027", request_id: id5, body: "Cover arranged." }, aspToken);
+  await add("officer", { emp_no: "JFB14027", request_id: id5, body: "Checking the roster." });
+  const waiting = (await call("GET", "/officer/requests")).body.grants.find((g) => g.id === id5);
+  assert.deepEqual(waiting.remarks.map((r) => `${r.author_role}: ${r.body}`), ["asupt: Cover arranged.", "officer: Checking the roster."]);
+  assert.equal((await call("GET", "/supt/requests", undefined, supt)).body.grants.find((g) => g.id === id5).remarks.length, 2);
+  const { entry_id } = (await call("POST", `/officer/requests/${id5}/approve`, {})).body;
+  const u0 = (await call("GET", "/officer/members/JFB14027")).body.member.updated_at;
+  const r6 = (await add("officer", { emp_no: "JFB14027", entry_id, body: "On the roster now." })).body.remark;
+  assert.equal(r6.request_id, id5, "a remark on leave that came from a grant shows on the grant too");
+  assert.deepEqual((await call("GET", "/asupt/requests", undefined, aspToken)).body.grants.find((g) => g.id === id5).remarks.map((r) => [r.body, r.entry_id]),
+    [["Cover arranged.", entry_id], ["Checking the roster.", entry_id], ["On the roster now.", entry_id]], "so whoever granted it sees what was said");
+
+  // All of a member's remarks: the leave officer and the Superintendent.
+  const all = (await call("GET", "/officer/members/JFB14027/remarks")).body.remarks;
+  assert.equal(all.length, 8);
+  assert.deepEqual(all[0], { ...r1.body.remark }, "oldest first, as saved");
+  assert.equal((await call("GET", "/supt/members/JFB14027/remarks", undefined, supt)).body.remarks.length, 8);
+  assert.equal((await call("GET", "/officer/members/JFB14027/remarks", undefined, aspToken)).status, 403);
+  // Never public, never to the Assistant Superintendents' member list.
+  const pub = JSON.stringify((await call("GET", "/lookup/JFB14027", undefined, "")).body);
+  const aspList = JSON.stringify((await call("GET", "/asupt/members", undefined, aspToken)).body);
+  for (const text of ["Spoke to her", "Cert seen", "Noted.", "remark"]) {
+    assert.ok(!pub.includes(text), `public: ${text}`);
+    assert.ok(!aspList.includes(text), `ASP list: ${text}`);
+  }
+  assert.equal((await call("GET", "/officer/members/JFB14027")).body.member.updated_at, u0, "a remark doesn't move the member's updated date: they never see it");
+
+  // Deleted only by whoever wrote it.
+  assert.equal((await call("DELETE", `/officer/remarks/${r3.id}`)).status, 404, "not the leave officer, for someone else's");
+  assert.equal((await call("DELETE", `/supt/remarks/${r3.id}`, undefined, supt)).status, 200);
+  assert.equal((await call("DELETE", `/supt/remarks/${r3.id}`, undefined, supt)).status, 404, "once");
+  assert.equal((await call("DELETE", "/officer/remarks/abc")).status, 404);
+
+  // The change log: who remarked on what, and what they said.
+  const log = (await call("GET", "/officer/log?member=JFB14027&limit=30")).body.entries.map((e) => `${e.officer}: ${e.summary}`);
+  for (const want of [
+    "supt@example.com: Deleted a remark: “Noted.”",
+    "officer@example.com: Remark on departmental leave, 5–6 Oct 2026 (2 days): “On the roster now.”",
+    "officer@example.com: Remark on the grant of departmental leave, 5–6 Oct 2026 (2 days): “Checking the roster.”",
+    "asp@example.com: Remark on the grant of departmental leave, 10–11 Aug 2026 (2 days): “Moved it to September.”",
+    "asp@example.com: Remark on departmental leave, 4–6 May 2026 (3 days): “Thanks.”",
+    "officer@example.com: Remark: “Spoke to her about the pattern.”",
+  ]) assert.ok(log.includes(want), `${want}\n${log.join("\n")}`);
+  assert.ok(log.some((x) => /^officer@example\.com: Remark on sick leave, .*: “Cert seen\.”$/.test(x)));
+
+  // Leave that's deleted takes its remarks with it; a new number keeps them.
+  await call("DELETE", `/officer/members/JFB14027/entries/${sick.id}`);
+  assert.ok(!(await call("GET", "/officer/members/JFB14027/remarks")).body.remarks.some((r) => r.entry_id === sick.id));
+  await call("POST", "/officer/members", { original: "JFB14027", emp_no: "JFB14029", ...{ full_name: before.full_name, rank: before.rank, station: before.station, active: true } });
+  assert.equal((await call("GET", "/officer/members/JFB14029/remarks")).body.remarks.length, 6);
+  await call("POST", "/officer/members", { original: "JFB14029", emp_no: "JFB14027", full_name: before.full_name, rank: before.rank, station: before.station, active: true });
 });
 
 await t("anyone signed in can change their own password, and is signed out everywhere else", async () => {

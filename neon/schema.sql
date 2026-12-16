@@ -111,7 +111,8 @@ alter table members add column if not exists roll_order int check (roll_order be
 --   officer  the leave officer: keeps the records
 --   asupt    an Assistant Superintendent: grants departmental leave, which
 --            waits for the leave officer to approve it (leave_requests)
---   supt     the Superintendent: sees everything, changes nothing
+--   supt     the Superintendent: sees everything, changes nothing (but can
+--            add remarks, v2.8)
 -- There's no default, so an account added without a role is refused rather
 -- than made a leave officer. `name` is how the app shows them
 -- ("Asst. Supt. E. Brown"). The API adds all this to an older database itself.
@@ -145,6 +146,27 @@ create table if not exists leave_requests (
 create index if not exists leave_requests_status on leave_requests (status, granted_at);
 create index if not exists leave_requests_by on leave_requests (granted_by, granted_at);
 create index if not exists leave_requests_emp on leave_requests (emp_no);
+
+-- Remarks (v2.8): staff comments, never shown to the member. One is on a
+-- member's page (no entry_id or request_id), on one spell of leave
+-- (entry_id), or on a grant (request_id; approving it fills in entry_id, so
+-- it stays with the leave). Only whoever wrote one can delete it. The API
+-- adds this to an older database itself.
+create table if not exists remarks (
+  id           bigint generated always as identity primary key,
+  emp_no       text not null references members (emp_no) on update cascade on delete cascade,
+  entry_id     text references entries (id) on delete cascade,
+  request_id   bigint references leave_requests (id) on delete cascade,
+  body         text not null check (length(body) between 1 and 1000),
+  author_id    bigint references officers (id) on delete set null,
+  author_email text not null,
+  author_name  text,
+  author_role  text not null check (author_role in ('officer', 'asupt', 'supt')),
+  created_at   timestamptz not null default now()
+);
+create index if not exists remarks_emp on remarks (emp_no, created_at);
+create index if not exists remarks_entry on remarks (entry_id);
+create index if not exists remarks_request on remarks (request_id);
 
 -- A new password signs the officer out on every device.
 create or replace function officers_bump_token() returns trigger language plpgsql as $$

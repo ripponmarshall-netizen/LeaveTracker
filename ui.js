@@ -465,6 +465,8 @@ export const EyeIcon = ({ size = 18 }) =>
   svg(size, html`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" />`);
 export const EyeOffIcon = ({ size = 18 }) =>
   svg(size, html`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /><path d="M4 4l16 16" />`);
+export const RemarkIcon = ({ size = 16 }) =>
+  svg(size, html`<path d="M20 12.5a7.5 7.5 0 0 1-11 6.6L4 20l1.2-4.2A7.5 7.5 0 1 1 20 12.5z" /><path d="M9 11h6M9 14h4" />`);
 export const HistoryIcon = ({ size = 16 }) =>
   svg(size, html`<path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4.5V9h4.5" /><path d="M12 8v4.2l2.8 1.8" />`);
 export const ClockIcon = ({ size = 18 }) => svg(size, html`<circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" />`);
