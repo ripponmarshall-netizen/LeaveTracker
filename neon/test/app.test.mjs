@@ -696,6 +696,36 @@ try {
   if (out) { await desk.waitForTimeout(500); await desk.screenshot({ path: `${out}/E11-remarks-supt.png` }); }
   if (await ss.getByRole("button", { name: /Add leave|Edit|Save/ }).count()) throw new Error("UI: the Superintendent's sheet can change leave");
   console.log("✓ UI: the Superintendent reads remarks on leave and adds their own on a member's page");
+
+  // UI: the leave officer's backup has the remarks; restoring a member puts theirs back, marked as restored.
+  await pg2.reload(); await pg2.locator(".lt-member").first().waitFor();
+  await pg2.getByRole("button", { name: "Download", exact: true }).click();
+  const bk = pg2.locator("[aria-modal=true]");
+  const [bfile] = await Promise.all([pg2.waitForEvent("download"), bk.getByRole("button", { name: "Backup of everything" }).click()]);
+  const bpath = await bfile.path(), saved = JSON.parse(fs.readFileSync(bpath, "utf8"));
+  const said = saved.members.find((m) => m.emp_no === "JFB05102").remarks.map((r) => `${r.author_role}: ${r.body}${r.entry_id ? " (on leave)" : ""}`).join(" | ");
+  if (said !== "asupt: He asked for the Monday too. (on leave) | supt: Good record.") throw new Error("UI backup remarks: " + said);
+  if (!saved.members.find((m) => m.emp_no === "JFB21056").remarks.some((r) => r.body === "Spoke to her on return.")) throw new Error("UI backup: Tashana's remarks missing");
+  await pg2.getByText("Backup downloaded", { exact: true }).waitFor();
+  await bk.getByRole("button", { name: "Close" }).first().click(); await bk.waitFor({ state: "detached" });
+  await pg2.evaluate(async () => (await import("/data.js")).api.deleteMember("JFB05102"));
+  await pg2.reload(); await pg2.locator(".lt-member").first().waitFor();
+  await pg2.getByRole("button", { name: "Import members" }).click();
+  const im = pg2.locator("[aria-modal=true]");
+  await im.locator("input[type=file]").setInputFiles(bpath);
+  await im.getByText("(with their allowances, leave and 2 remarks)").waitFor();
+  await im.getByRole("button", { name: "Add 1 member" }).click(); await im.waitFor({ state: "detached" });
+  await pg2.locator(".lt-member", { hasText: "Shanique Reid" }).first().click();
+  const rs = pg2.locator(".lt-modal.is-sheet"); await rs.waitFor();
+  const rmr = rs.locator(".lt-member-remarks .lt-remark", { hasText: "Good record." });
+  await rmr.getByText("restored from a backup").waitFor();
+  const rer = rs.locator(".lt-entry-remarks", { hasText: "1 remark" });
+  await rer.locator(".lt-remarks-toggle").click();
+  await rer.locator(".lt-remark", { hasText: "He asked for the Monday too." }).getByText("restored from a backup").waitFor();
+  if (out) { await pg2.waitForTimeout(500); await pg2.screenshot({ path: `${out}/E13-remarks-restored.png` }); }
+  const [{ n: rn }] = await q("select count(*)::int n from remarks where emp_no = 'JFB05102' and restored_at is not null");
+  if (rn !== 2) throw new Error("UI restore: restored remarks " + rn);
+  console.log("✓ UI: the backup has the remarks, and restoring a member puts theirs back, marked as restored");
   if (errs.length) throw new Error("page errors: " + JSON.stringify(errs));
   console.log("✓ App against the API: all checks passed");
 } finally {

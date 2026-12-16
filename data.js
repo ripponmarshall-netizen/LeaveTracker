@@ -106,7 +106,11 @@ const shapeRemark = (r) => ({
   author_name: r.author_name || r.author_email || "",
   author_role: r.author_role || "",
   created_at: asISO(r.created_at),
+  restored_at: asISO(r.restored_at), // put back from a backup (v2.10)
 });
+/* A remark as a backup carries it, to restore. */
+const remarkRow = (r) => ({ entry_id: r.entry_id || null, body: r.body, author_email: r.author_email,
+  author_name: r.author_name || null, author_role: r.author_role, created_at: r.created_at });
 /* Where a remark goes: { emp_no, entry_id?, request_id? }. */
 const remarkTarget = (to) => ({
   emp_no: normaliseEmpNo(to.emp_no),
@@ -264,14 +268,16 @@ const neonBackend = {
   async saveRankAllowances(table, rows = []) {
     await call("PUT", "/officer/rank-allowances", { ranks: table, rows });
   },
-  /* Add many new members (from a CSV, or a backup with their allowances and
-     leave). All or nothing: if any number is already in use, nobody is added. */
+  /* Add many new members (from a CSV, or a backup with their allowances,
+     leave and remarks). All or nothing: if any number is already in use,
+     nobody is added. */
   async importMembers(list) {
     const members = list.map((m) => ({
       emp_no: m.emp_no,
       ...detailFields(m),
       entitlements: (m.entitlements || []).map((e) => ({ year: +e.year, ...allowanceCols(e) })),
       entries: (m.entries || []).map((e) => ({ id: e.id, ...entryRow(e) })),
+      remarks: (m.remarks || []).map(remarkRow),
     }));
     return (await call("POST", "/officer/import", { members })).added;
   },
@@ -322,6 +328,11 @@ const neonBackend = {
      from listGrants() and myGrants(). */
   async memberRemarks(empNo) {
     return (await call("GET", `${roleBase()}/members/${enc(empNo)}/remarks`)).remarks.map(shapeRemark);
+  },
+  /* The leave officer, for the backup: everyone's remarks on members' pages
+     and leave (not those only on a grant still waiting or turned down). */
+  async allRemarks() {
+    return (await call("GET", "/officer/remarks")).remarks.map(shapeRemark);
   },
   /* `to`: { emp_no } for their page, plus entry_id (a spell of leave) or
      request_id (a grant). Returns the remark as saved. */
@@ -643,13 +654,27 @@ const demoBackend = {
     const list = load();
     const taken = rows.find((r) => list.some((x) => x.emp_no === r.emp_no));
     if (taken) throw new AppError(`${taken.emp_no} is already in use. Reload the list and import again.`);
+    const remarks = loadRemarks();
     for (const r of rows) {
-      const m = { uid: uid(), ...shape(fullRecord(r)) };
+      // Leave keeps its id where it has a good one; remarks follow it.
+      const ids = new Map(), entries = (r.entries || []).map((e) => {
+        const id = safeId(e.id);
+        if (e.id) ids.set(String(e.id), id);
+        return { ...e, id };
+      });
+      const m = { uid: uid(), ...shape(fullRecord({ ...r, entries })) };
       touch(m);
       list.push(m);
-      demoLog(m, "member.import", logText.memberImported(m, r.entitlements?.length, r.entries?.length));
+      demoLog(m, "member.import", logText.memberImported(m, r.entitlements?.length, r.entries?.length, r.remarks?.length));
+      for (const x of (r.remarks || []).map(remarkRow)) {
+        const entry_id = x.entry_id ? ids.get(String(x.entry_id)) : null;
+        if (x.entry_id && !entry_id) throw new AppError(`Nobody added: a remark for ${m.emp_no} is on leave that isn't in the backup.`);
+        remarks.push({ ...x, id: (remarks[remarks.length - 1]?.id || 0) + 1, emp_no: m.emp_no, entry_id, request_id: null, restored_at: new Date().toISOString() });
+        demoLog(m, "remark.restore", logText.remarkRestored(m.entries.find((e) => e.id === entry_id), x.body, x.author_name || x.author_email));
+      }
     }
     save(list);
+    saveRemarks(remarks);
     return rows.length;
   },
   async getRankAllowances() {
@@ -756,6 +781,10 @@ const demoBackend = {
   },
   async overviewMembers() {
     return demoBackend.listMembers();
+  },
+  async allRemarks() {
+    await wait(200);
+    return loadRemarks().filter((r) => r.entry_id || r.request_id == null).map(shapeRemark);
   },
   async memberRemarks(empNo) {
     await wait(200);

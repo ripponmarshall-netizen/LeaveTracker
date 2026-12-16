@@ -167,6 +167,9 @@ create table if not exists remarks (
 create index if not exists remarks_emp on remarks (emp_no, created_at);
 create index if not exists remarks_entry on remarks (entry_id);
 create index if not exists remarks_request on remarks (request_id);
+-- Put back from a backup (v2.10): when. Who wrote it is as the backup says,
+-- so the app marks it "restored from a backup".
+alter table remarks add column if not exists restored_at timestamptz;
 
 -- A new password signs the officer out on every device.
 create or replace function officers_bump_token() returns trigger language plpgsql as $$

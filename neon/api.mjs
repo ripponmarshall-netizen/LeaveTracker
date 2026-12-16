@@ -18,7 +18,8 @@
    leave officer and the Superintendent anywhere, an Assistant
    Superintendent on their own grants. They're never in the public lookup.
    Assistant Superintendents read those on a member's page and on their
-   departmental leave (v2.9), never those on sick leave.
+   departmental leave (v2.9), never those on sick leave. The leave
+   officer's backup holds remarks, and a restore puts them back (v2.10).
 
    Neon injects DATABASE_URL. The tables are in neon/schema.sql. */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
@@ -26,9 +27,9 @@ import { Hono } from "hono";
 import pg from "pg";
 import { attachDatabasePool } from "@neon/functions";
 import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText, rollOrNull, isValidRoll, ROLL_MAX, ROLE_KEYS, GRANT_KIND, checkPassword,
-  cleanRemark, checkRemark, canRemark } from "../logic.js";
+  cleanRemark, checkRemark, canRemark, remarkFromBackup } from "../logic.js";
 
-export const VERSION = "2.9";
+export const VERSION = "2.10";
 
 // Dates stay as "2026-03-05", not JS Dates; numeric columns come back as numbers.
 pg.types.setTypeParser(1082, (v) => v);
@@ -121,7 +122,8 @@ const SCHEMA = `
     created_at timestamptz not null default now());
   create index if not exists remarks_emp on remarks (emp_no, created_at);
   create index if not exists remarks_entry on remarks (entry_id);
-  create index if not exists remarks_request on remarks (request_id);`;
+  create index if not exists remarks_request on remarks (request_id);
+  alter table remarks add column if not exists restored_at timestamptz;`;
 let schemaP = null;
 const hasColumn = (table, col) => `exists (select 1 from information_schema.columns
   where table_schema = current_schema() and table_name = '${table}' and column_name = '${col}')`;
@@ -129,7 +131,8 @@ const ensureSchema = () => (schemaP ??= (async () => {
   const { rows: [r] } = await pool.query(`select to_regclass('change_log') is not null as log,
     to_regclass('leave_requests') is not null as grants, to_regclass('remarks') is not null as remarks,
     ${hasColumn("members", "uid")} as uid, ${hasColumn("members", "roll_order")} as roll,
-    ${hasColumn("officers", "role")} as role, ${hasColumn("officers", "name")} as name`);
+    ${hasColumn("officers", "role")} as role, ${hasColumn("officers", "name")} as name,
+    ${hasColumn("remarks", "restored_at")} as restored`);
   if (Object.values(r).some((v) => !v)) await pool.query(SCHEMA);
 })().catch((e) => {
   schemaP = null;
@@ -485,7 +488,10 @@ app.delete("/officer/members/:emp/entries/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-// New members from a CSV, or a backup with their allowances and leave. All or nothing.
+// New members from a CSV, or a backup with their allowances, leave and
+// remarks. All or nothing. A restored remark keeps who wrote it and when, as
+// the backup says, and is marked restored (restored_at); its author can
+// delete it if their account is still here. Each one's text is logged.
 app.post("/officer/import", async (c) => {
   const { members } = await c.req.json();
   if (!Array.isArray(members) || members.length > 5000) throw bad("Import up to 5,000 members at a time.");
@@ -500,10 +506,26 @@ app.post("/officer/import", async (c) => {
         if (e.code === "23505") throw new Problem(409, `Nobody added: ${emp} is already in use. Reload the list and import again; members already here are skipped.`);
         throw e;
       });
-      const ents = m.entitlements || [], leave = m.entries || [];
+      const ents = m.entitlements || [], leave = m.entries || [], rms = Array.isArray(m.remarks) ? m.remarks : [];
       for (const a of ents) await putAllowance(t, emp, year(a.year), allowance(a));
-      for (const e of leave) await putEntry(t, emp, idOf(e.id), entry(e, { span: false }));
-      await logChange(t, who, added, "member.import", logText.memberImported(added, ents.length, leave.length));
+      const saved = new Map(); // the backup's id → { id as saved, the leave }
+      for (const e of leave) {
+        const id = idOf(e.id), row = entry(e, { span: false });
+        await putEntry(t, emp, id, row);
+        if (e.id != null && e.id !== "") saved.set(String(e.id), { id, row });
+      }
+      await logChange(t, who, added, "member.import", logText.memberImported(added, ents.length, leave.length, rms.length));
+      const ids = new Set(saved.keys());
+      for (const raw of rms) {
+        const r = remarkFromBackup(raw, ids);
+        if (!r) throw bad(`Nobody added: a remark for ${emp} isn't right, or is on leave that isn't in the backup.`);
+        const on = r.entry_id ? saved.get(r.entry_id) : null;
+        await t.query(
+          `insert into remarks (emp_no, entry_id, body, author_id, author_email, author_name, author_role, created_at, restored_at)
+           values ($1, $2, $3, (select id from officers where email = $4), $4, $5, $6, $7, now())`,
+          [emp, on?.id ?? null, r.body, r.author_email, r.author_name, r.author_role, r.created_at]);
+        await logChange(t, who, added, "remark.restore", logText.remarkRestored(on?.row, r.body, r.author_name || r.author_email));
+      }
     }
   });
   return c.json({ added: members.length });
@@ -561,7 +583,7 @@ app.get("/officer/log", readLog);
 /* Departmental leave an Assistant Superintendent has granted. It's not on
    the member's record until the leave officer approves it. */
 const REMARK_COLS = `id::int as id, emp_no, entry_id, request_id::int as request_id, body, author_email,
-  coalesce(author_name, author_email) as author_name, author_role, created_at`;
+  coalesce(author_name, author_email) as author_name, author_role, created_at, restored_at`;
 const GRANT_SQL = `
   select r.id::int as id, r.emp_no, m.full_name as member_name, m.rank, m.station, r.kind, r.start_date, r.end_date, r.days,
     r.note, r.status, coalesce(r.granted_name, r.granted_email) as granted_name, r.granted_email, r.granted_at,
@@ -692,6 +714,14 @@ async function memberRemarks(c) {
   return c.json({ remarks: rows });
 }
 app.get("/officer/members/:emp/remarks", memberRemarks);
+/* Everyone's, for the leave officer's backup: those on members' pages and
+   leave. Those only on a grant still waiting or turned down stay out, as
+   the grants do. */
+app.get("/officer/remarks", async (c) => {
+  const { rows } = await pool.query(
+    `select ${REMARK_COLS} from remarks where entry_id is not null or request_id is null order by emp_no, created_at, id`);
+  return c.json({ remarks: rows });
+});
 app.get("/supt/members/:emp/remarks", memberRemarks);
 /* An Assistant Superintendent, for an active member: the remarks on their
    page and on their departmental leave. Not those on sick leave (they don't

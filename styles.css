@@ -2512,6 +2512,10 @@ button.lt-entry:active {
   color: var(--ink-dim);
   font-weight: 600;
 }
+.lt-remark-restored {
+  font-style: italic;
+  white-space: nowrap;
+}
 .lt-remark-del {
   flex-shrink: 0;
   font-size: 12px;

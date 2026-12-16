@@ -427,6 +427,47 @@ t("restoring from a backup", () => {
   assert.match(L.membersFromBackup("{}").problems[0], /isn't a Leave Tracker backup/);
 });
 
+t("backup: remarks go in with each member and come back with them", () => {
+  const members = [
+    { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", entitlements: [], entries: [{ id: "e1", kind: "departmental", start_date: "2026-03-02", end_date: "2026-03-03", days: 2 }] },
+    { emp_no: "JFB21056", full_name: "Tashana Reid", entitlements: [], entries: [] },
+  ];
+  const by = { author_email: "officer@example.com", author_name: "officer@example.com", author_role: "officer" };
+  const all = [
+    { id: 4, emp_no: "JFB14027", entry_id: "e1", request_id: 9, body: "Cover arranged.", ...by, created_at: "2026-03-01T15:00:00.000Z" },
+    { id: 2, emp_no: "JFB14027", entry_id: null, request_id: null, body: "Spoke to her.", ...by, author_name: "Supt. A. Wildman", author_role: "supt", created_at: "2026-02-01T15:00:00.000Z" },
+    { id: 3, emp_no: "JFB14027", entry_id: null, request_id: 7, body: "Only on a waiting grant.", ...by, created_at: "2026-02-02T15:00:00.000Z" },
+    { id: 5, emp_no: "JFB14027", entry_id: "e9", request_id: null, body: "On leave added since.", ...by, created_at: "2026-03-05T15:00:00.000Z" },
+    { id: 6, emp_no: "JFB99999", entry_id: null, request_id: null, body: "Someone added since.", ...by, created_at: "2026-03-05T15:00:00.000Z" },
+  ];
+  const b = L.withRemarks(members, all);
+  assert.equal(b.left, 2, "remarks on leave or members not in the list are counted, not lost silently");
+  assert.deepEqual(b.members[0].remarks, [
+    { entry_id: null, body: "Spoke to her.", author_email: "officer@example.com", author_name: "Supt. A. Wildman", author_role: "supt", created_at: "2026-02-01T15:00:00.000Z" },
+    { entry_id: "e1", body: "Cover arranged.", ...by, created_at: "2026-03-01T15:00:00.000Z" },
+  ], "oldest first; the waiting grant's remark stays out; no ids");
+  assert.deepEqual(b.members[1].remarks, []);
+  assert.equal(members[0].remarks, undefined, "the list itself is left alone");
+
+  // And back: checked, tidied, linked to leave in the same backup.
+  const text = JSON.stringify({ members: b.members });
+  const r = L.membersFromBackup(text, ["JFB21056"]);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.add[0].remarks.map((x) => [x.entry_id, x.body, x.author_name]), [[null, "Spoke to her.", "Supt. A. Wildman"], ["e1", "Cover arranged.", null]],
+    "an author shown by email keeps just the email");
+  const ids = new Set(["e1"]), ok = { body: "  Fine.  ", author_email: " Officer@Example.com ", author_role: "officer", created_at: "2026-03-01T15:00:00Z" };
+  assert.deepEqual(L.remarkFromBackup(ok, ids), { entry_id: null, body: "Fine.", author_email: "officer@example.com", author_name: null, author_role: "officer", created_at: "2026-03-01T15:00:00.000Z" });
+  for (const bad of [{ ...ok, body: " " }, { ...ok, body: "x".repeat(1001) }, { ...ok, body: 5 }, { ...ok, entry_id: "e2" }, { ...ok, author_email: "" },
+    { ...ok, author_role: "member" }, { ...ok, created_at: "soon" }, { ...ok, created_at: 5 }, null, "text"])
+    assert.equal(L.remarkFromBackup(bad, ids), null, JSON.stringify(bad));
+  // A bad remark holds back that member, as bad leave does.
+  const bad = L.membersFromBackup(JSON.stringify({ members: [{ ...b.members[0], remarks: [{ ...ok, entry_id: "gone" }] }] }));
+  assert.deepEqual(bad.add, []);
+  assert.match(bad.problems[0], /^Member 1 \(JFB14027\): a remark isn't right, or is on leave that isn't in the backup\.$/);
+  // A backup from before v2.10 has no remarks: fine.
+  assert.deepEqual(L.membersFromBackup(JSON.stringify({ members: [{ emp_no: "JFB14027", full_name: "K" }] })).add[0].remarks, []);
+});
+
 t("leave as a spreadsheet", () => {
   const csv = L.leaveCsv([
     { emp_no: "JFB14027", full_name: "Kerry-Ann Brown", rank: "Firefighter", station: "Port Antonio", active: true,
@@ -486,6 +527,8 @@ t("change log wording", () => {
   assert.equal(L.logText.memberImported(dc), "Added Damion Campbell (JFB18007) by import");
   assert.equal(L.logText.memberImported(dc, 2, 1), "Added Damion Campbell (JFB18007) by import, with 2 allowances and 1 leave entry");
   assert.equal(L.logText.memberImported(dc, 0, 3), "Added Damion Campbell (JFB18007) by import, with 3 leave entries");
+  assert.equal(L.logText.memberImported(dc, 2, 1, 1), "Added Damion Campbell (JFB18007) by import, with 2 allowances, 1 leave entry and 1 remark");
+  assert.equal(L.logText.memberImported(dc, 0, 0, 3), "Added Damion Campbell (JFB18007) by import, with 3 remarks");
   assert.equal(L.logText.memberChanged(
     { emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Sgt.", station: null, active: true },
     { emp_no: "JFB09116", full_name: "Andre Clarke", rank: "D/O.", station: "Buff Bay", active: false }),
@@ -536,6 +579,8 @@ t("remarks: who can remark where, tidying, checks, grouping, wording", () => {
   assert.equal(L.logText.remarkAdded(e, "Cover arranged."), "Remark on departmental leave, 21–22 Dec 2026 (2 days): “Cover arranged.”");
   assert.equal(L.logText.remarkAdded(e, "OK", true), "Remark on the grant of departmental leave, 21–22 Dec 2026 (2 days): “OK”");
   assert.equal(L.logText.remarkDeleted(null, "y".repeat(300)), `Deleted a remark: “${"y".repeat(197)}…”`);
+  assert.equal(L.logText.remarkRestored(e, "Cover arranged.", "Supt. A. Wildman"),
+    "Restored from a backup, a remark by Supt. A. Wildman on departmental leave, 21–22 Dec 2026 (2 days): “Cover arranged.”");
 });
 
 t("the Superintendent's overview: who's taking the most, sorted and grouped", () => {
