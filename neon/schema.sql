@@ -183,6 +183,33 @@ drop trigger if exists officers_bump_token on officers;
 create trigger officers_bump_token before update on officers
   for each row execute function officers_bump_token();
 
+-- Only the API reaches the tables (v2.11). Neon can switch on its Data API
+-- and Neon Auth for a project, which give the roles `anonymous` and
+-- `authenticated` (anyone who signs up there) every table. This takes that
+-- away, from tables made later too, and turns row-level security on as a
+-- backstop: the API's own role owns the tables, so it isn't affected. The
+-- API checks this every time it starts and runs the same thing if needed.
+do $$
+declare r record; who text;
+begin
+  for r in select c.relname from pg_class c where c.relnamespace = current_schema()::regnamespace
+      and c.relkind in ('r', 'p') and not c.relrowsecurity loop
+    execute format('alter table %I enable row level security', r.relname);
+  end loop;
+  foreach who in array array['anonymous', 'authenticated'] loop
+    continue when not exists (select 1 from pg_roles where rolname = who);
+    execute format('revoke all on all tables in schema %I from %I', current_schema(), who);
+    execute format('revoke all on all sequences in schema %I from %I', current_schema(), who);
+    execute format('alter default privileges in schema %I revoke all on tables from %I', current_schema(), who);
+    execute format('alter default privileges in schema %I revoke all on sequences from %I', current_schema(), who);
+    execute format('alter default privileges in schema %I revoke all on functions from %I', current_schema(), who);
+    for r in select p.oid::regprocedure as f from pg_proc p
+        where p.pronamespace = current_schema()::regnamespace and p.proowner = current_user::regrole loop
+      execute format('revoke all on function %s from %I', r.f, who);
+    end loop;
+  end loop;
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- Optional, for a database made before v2.0 (when vacation leave was tracked).
 -- The app no longer reads or shows vacation leave, so the old columns and

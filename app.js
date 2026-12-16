@@ -21,7 +21,7 @@ import { api, DEMO, DEMO_PASSWORD, DEMO_ACCOUNTS } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.10";
+const VERSION = "2.11";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);

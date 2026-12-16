@@ -20,8 +20,20 @@ await admin.query(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"
 await admin.query("drop table remarks, change_log, leave_requests; alter table members drop column uid, drop column roll_order");
 await admin.query("alter table officers drop column role, drop column name");
 await admin.query("insert into officers (email, pass_hash) values ('officer@example.com', crypt('secret123', gen_salt('bf', 4)))");
+// As Neon's Data API and Neon Auth leave a project: the roles they use, given
+// every table (and every table made later) and no row-level security.
+await admin.query(`do $$ begin
+  if not exists (select 1 from pg_roles where rolname = 'anonymous') then create role anonymous nologin; end if;
+  if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+end $$`);
+await admin.query(`alter table members disable row level security; alter table officers disable row level security;
+  grant usage on schema public to authenticated;
+  grant select, insert, update, delete on all tables in schema public to authenticated;
+  grant usage on all sequences in schema public to authenticated;
+  alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+  alter default privileges in schema public grant usage on sequences to authenticated;`);
 
-const { default: app } = await import("../api.mjs");
+const { default: app, LOCKED, LOCKDOWN } = await import("../api.mjs");
 let token = "";
 const call = async (method, path, body, tok = token) => {
   const r = await app.fetch(new Request(`http://api${path}`, {
@@ -41,9 +53,25 @@ await t("CORS and the front door", async () => {
   assert.equal(pre.headers.get("access-control-allow-origin"), "*");
   const front = (await call("GET", "/")).body;
   assert.equal(front.ok, true);
-  assert.equal(front.version, "2.10");
+  assert.equal(front.version, "2.11");
   assert.equal((await admin.query("select to_regclass('remarks') is not null as ok")).rows[0].ok, true, "remarks added too");
   assert.equal((await admin.query("select count(*)::int n from information_schema.columns where table_name = 'remarks' and column_name = 'restored_at'")).rows[0].n, 1);
+  // Nothing but the API reaches the tables: the Data API's roles lose them, and those added since.
+  const tables = (await admin.query("select relname, relrowsecurity as rls from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' order by 1")).rows;
+  assert.ok(tables.length >= 10 && tables.every((x) => x.rls), "row-level security on every table: " + JSON.stringify(tables));
+  assert.equal((await admin.query("select count(*)::int n from information_schema.role_table_grants where grantee in ('anonymous', 'authenticated')")).rows[0].n, 0);
+  assert.equal((await admin.query("select count(*)::int n from pg_default_acl where defaclacl::text ~ '(anonymous|authenticated)='")).rows[0].n, 0, "nor tables made later");
+  for (const sql of ["select * from officers", "select * from app_secret", "select * from remarks", "update members set full_name = 'x'"]) {
+    await admin.query("set role authenticated");
+    await assert.rejects(admin.query(sql), /permission denied/, sql);
+    await admin.query("reset role");
+  }
+  // Given back later (Neon setting it up again): the check at start-up sees it, and the lock-down undoes it.
+  await admin.query("grant select on members to authenticated; alter table remarks disable row level security");
+  assert.equal((await admin.query(`select ${LOCKED} as ok`)).rows[0].ok, false);
+  await admin.query(LOCKDOWN);
+  await admin.query(LOCKDOWN); // twice, safely
+  assert.equal((await admin.query(`select ${LOCKED} as ok`)).rows[0].ok, true);
   const [cols] = (await admin.query("select count(*)::int n from information_schema.columns where table_name = 'officers' and column_name in ('role', 'name')")).rows;
   assert.equal(cols.n, 2, "the front door brings an older database up to date, so accounts with a role can be added after a deploy");
 });

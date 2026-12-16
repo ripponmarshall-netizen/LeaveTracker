@@ -20,6 +20,7 @@
    Assistant Superintendents read those on a member's page and on their
    departmental leave (v2.9), never those on sick leave. The leave
    officer's backup holds remarks, and a restore puts them back (v2.10).
+   Nothing else reaches the tables: see LOCKDOWN (v2.11).
 
    Neon injects DATABASE_URL. The tables are in neon/schema.sql. */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
@@ -29,7 +30,7 @@ import { attachDatabasePool } from "@neon/functions";
 import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText, rollOrNull, isValidRoll, ROLL_MAX, ROLE_KEYS, GRANT_KIND, checkPassword,
   cleanRemark, checkRemark, canRemark, remarkFromBackup } from "../logic.js";
 
-export const VERSION = "2.10";
+export const VERSION = "2.11";
 
 // Dates stay as "2026-03-05", not JS Dates; numeric columns come back as numbers.
 pg.types.setTypeParser(1082, (v) => v);
@@ -124,6 +125,36 @@ const SCHEMA = `
   create index if not exists remarks_entry on remarks (entry_id);
   create index if not exists remarks_request on remarks (request_id);
   alter table remarks add column if not exists restored_at timestamptz;`;
+/* Only this API reads or writes the tables. Neon can switch on its Data
+   API and Neon Auth for a project; they give the roles `anonymous` and
+   `authenticated` (anyone who signs up there) the tables. This takes that
+   away again, and from tables made later, and turns row-level security on
+   as a backstop. The API's own role owns the tables, so it isn't affected.
+   Checked every time the API starts; run only when something needs it. */
+const DATA_API_ROLE = "(^|[{,])\"?(anonymous|authenticated)\"?=";
+export const LOCKED = `not exists (select 1 from pg_class c where c.relnamespace = current_schema()::regnamespace
+    and c.relkind in ('r', 'p', 'S') and (c.relacl::text ~ '${DATA_API_ROLE}' or (c.relkind <> 'S' and not c.relrowsecurity)))
+  and not exists (select 1 from pg_default_acl d where d.defaclacl::text ~ '${DATA_API_ROLE}')`;
+export const LOCKDOWN = `do $$
+declare r record; who text;
+begin
+  for r in select c.relname from pg_class c where c.relnamespace = current_schema()::regnamespace
+      and c.relkind in ('r', 'p') and not c.relrowsecurity loop
+    execute format('alter table %I enable row level security', r.relname);
+  end loop;
+  foreach who in array array['anonymous', 'authenticated'] loop
+    continue when not exists (select 1 from pg_roles where rolname = who);
+    execute format('revoke all on all tables in schema %I from %I', current_schema(), who);
+    execute format('revoke all on all sequences in schema %I from %I', current_schema(), who);
+    execute format('alter default privileges in schema %I revoke all on tables from %I', current_schema(), who);
+    execute format('alter default privileges in schema %I revoke all on sequences from %I', current_schema(), who);
+    execute format('alter default privileges in schema %I revoke all on functions from %I', current_schema(), who);
+    for r in select p.oid::regprocedure as f from pg_proc p
+        where p.pronamespace = current_schema()::regnamespace and p.proowner = current_user::regrole loop
+      execute format('revoke all on function %s from %I', r.f, who);
+    end loop;
+  end loop;
+end $$`;
 let schemaP = null;
 const hasColumn = (table, col) => `exists (select 1 from information_schema.columns
   where table_schema = current_schema() and table_name = '${table}' and column_name = '${col}')`;
@@ -132,8 +163,11 @@ const ensureSchema = () => (schemaP ??= (async () => {
     to_regclass('leave_requests') is not null as grants, to_regclass('remarks') is not null as remarks,
     ${hasColumn("members", "uid")} as uid, ${hasColumn("members", "roll_order")} as roll,
     ${hasColumn("officers", "role")} as role, ${hasColumn("officers", "name")} as name,
-    ${hasColumn("remarks", "restored_at")} as restored`);
-  if (Object.values(r).some((v) => !v)) await pool.query(SCHEMA);
+    ${hasColumn("remarks", "restored_at")} as restored, ${LOCKED} as locked`);
+  const { locked, ...tables } = r;
+  const behind = Object.values(tables).some((v) => !v);
+  if (behind) await pool.query(SCHEMA);
+  if (behind || !locked) await pool.query(LOCKDOWN);
 })().catch((e) => {
   schemaP = null;
   console.error(e);
