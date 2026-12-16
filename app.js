@@ -21,7 +21,7 @@ import { api, DEMO, DEMO_PASSWORD, DEMO_ACCOUNTS } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "2.9";
+const VERSION = "2.10";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -1314,6 +1314,7 @@ function ImportDialog({ members, table, onClose, onDone }) {
   const members_ = (n) => plural(n, "member");
   // Only into an empty table, so a backup never overwrites newer figures.
   const restoreTable = !!(res?.rankAllowances && Object.keys(res.rankAllowances).length && table && !Object.keys(table).length);
+  const nRemarks = isBackup && res ? res.add.reduce((n, m) => n + (m.remarks?.length || 0), 0) : 0;
   const canAdd = !!(res?.add.length || restoreTable);
   return html`<${Modal} label="Import members" maxWidth=${480} onClose=${onClose}>
     ${(close) => {
@@ -1351,7 +1352,7 @@ function ImportDialog({ members, table, onClose, onDone }) {
               onInput=${(e) => { setText(e.currentTarget.value); setError(""); }} />
           <//>
           ${res && html`<div class="lt-import-sum" role="status">
-            <div><b class="mono">${res.add.length}</b> to add${isBackup ? " (with their allowances and leave)" : ""}${restoreTable ? ", and the rank allowances" : ""}
+            <div><b class="mono">${res.add.length}</b> to add${isBackup ? ` (with their allowances${nRemarks ? `, leave and ${plural(nRemarks, "remark")}` : " and leave"})` : ""}${restoreTable ? ", and the rank allowances" : ""}
               ${res.skipped > 0 && html` · <b class="mono">${res.skipped}</b> already here`}
               ${res.problems.length > 0 && html` · <b class="mono" style="color:var(--warn)">${res.problems.length}</b> ${res.problems.length === 1 ? "problem" : "problems"}`}</div>
             ${res.dropped > 0 && html`<div style="margin-top:4px">${plural(res.dropped, "vacation leave entry", "vacation leave entries")} left out: vacation leave isn't tracked any more.</div>`}
@@ -1395,10 +1396,23 @@ function DownloadDialog({ members, table, onClose }) {
     saveFile(`leave-${ym}.csv`, "text/csv", L.leaveCsv(members, ym));
     showToast(`Leave for ${monthName} downloaded`);
   };
-  const backup = () => {
-    saveFile(`leave-tracker-backup-${stamp}.json`, "application/json",
-      JSON.stringify({ app: "Leave Tracker", version: VERSION, exported_at: new Date().toISOString(), rank_allowances: table || undefined, members }, null, 1));
-    showToast("Backup downloaded");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  // Remarks are fetched now (they aren't in the list), so the backup has them all.
+  const backup = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const all = L.withRemarks(members, await api.allRemarks());
+      saveFile(`leave-tracker-backup-${stamp}.json`, "application/json",
+        JSON.stringify({ app: "Leave Tracker", version: VERSION, exported_at: new Date().toISOString(), rank_allowances: table || undefined, members: all.members }, null, 1));
+      showToast(!all.left ? "Backup downloaded"
+        : `Backup downloaded without ${plural(all.left, "remark")} on leave added since the list loaded. Reload, then back up again.`);
+    } catch (err) {
+      setError(`No backup saved: ${err.message}`);
+    } finally {
+      setSaving(false);
+    }
   };
   const leave = () => {
     saveFile(`leave-${stamp}.csv`, "text/csv", L.leaveCsv(members));
@@ -1407,10 +1421,12 @@ function DownloadDialog({ members, table, onClose }) {
   return html`<${Modal} label="Download" maxWidth=${440} onClose=${onClose}>
     ${(close) => html`
       <${ModalHead} title="Download" sub=${`All ${plural(members.length, "member")}, as they are now.`} onClose=${close} />
-      <button type="button" class="lt-btn is-primary is-block" onClick=${backup}><${DownloadIcon} /> Backup of everything</button>
+      <button type="button" class="lt-btn is-primary is-block" onClick=${backup} disabled=${saving}>
+        ${saving ? html`<${Spinner} /> Getting the remarks…` : html`<${DownloadIcon} /> Backup of everything`}</button>
+      ${error && html`<div class="lt-error" role="alert" style="margin-top:8px">${error}</div>`}
       <p class="lt-hint" style="margin:6px 2px 16px">
-        Members, allowances, leave and the rank allowances in one file. Keep it somewhere safe (Files, iCloud Drive).
-        To restore, choose it under <b>Import members</b>; anyone missing is put back.
+        Members, allowances, leave, remarks and the rank allowances in one file. Keep it somewhere safe (Files, iCloud Drive);
+        it has sick leave and remarks in it. To restore, choose it under <b>Import members</b>; anyone missing is put back.
       </p>
       <button type="button" class="lt-btn is-block" onClick=${leave}><${DownloadIcon} /> All leave as a spreadsheet</button>
       <p class="lt-hint" style="margin:6px 2px 4px">One row per spell of leave (CSV), for Numbers, Excel or Google Sheets.</p>
@@ -1619,7 +1635,8 @@ function RemarkThread({ items, to, place, onAdd, onDelete, flat, empty = "" }) {
   const body = html`
     ${n > 0 && html`<ul class="lt-remark-list">${items.map((r) => html`<li key=${r.id} class="lt-remark">
       <div class="lt-remark-meta">
-        <span class="lt-remark-who"><b>${r.author_name}</b>${r.author_name.includes("@") && L.ROLES[r.author_role] ? ` (${L.ROLES[r.author_role].label.toLowerCase()})` : ""} · ${L.fmtStamp(r.created_at)}</span>
+        <span class="lt-remark-who"><b>${r.author_name}</b>${r.author_name.includes("@") && L.ROLES[r.author_role] ? ` (${L.ROLES[r.author_role].label.toLowerCase()})` : ""} · ${L.fmtStamp(r.created_at)}${r.restored_at
+          ? html` · <span class="lt-remark-restored" title=${`Put back from a backup ${L.fmtStamp(r.restored_at)}. Who wrote it and when are as the backup says.`}>restored from a backup</span>` : ""}</span>
         ${me && r.author_email === me.email && html`<button type="button" class="lt-link lt-remark-del" disabled=${!!busy}
           aria-label="Delete this remark" onClick=${() => del(r)}>${busy === `d${r.id}` ? "Deleting…" : "Delete"}</button>`}
       </div>

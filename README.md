@@ -81,7 +81,7 @@ A remark is a short note from staff: who wrote it, their role and when are shown
 | Superintendent | All | Anywhere |
 | Assistant Superintendent | On a member's page, on their departmental leave and on their own grants. Never those on sick leave | On their own grants |
 
-Remarks can't be edited. Only whoever wrote one can delete it, and the change log keeps the text of every remark added or deleted. Deleting a spell of leave deletes its remarks; deleting a member deletes all of theirs. Adding a remark doesn't change the member's "updated" date. Remarks aren't in **Backup of everything** yet.
+Remarks can't be edited. Only whoever wrote one can delete it, and the change log keeps the text of every remark added or deleted. Deleting a spell of leave deletes its remarks; deleting a member deletes all of theirs. Adding a remark doesn't change the member's "updated" date. Remarks are in **Backup of everything** (v2.10); see Backups.
 
 ### Employment numbers
 
@@ -119,7 +119,15 @@ The same site works in any desktop browser; nothing to install.
 
 ### Backups
 
-Leave officer → **Download** → **Backup of everything** saves one file with every member, allowance and leave entry, and the rank allowances. Do it monthly and keep it in Files or iCloud Drive. To restore, choose that file under **Import members**: anyone missing is put back with their leave, and the rank allowances too if none are set. **All leave as a spreadsheet** gives one row per spell of leave for Numbers, Excel or Google Sheets. Under **One month's leave**, pick a month and year for just the leave that starts in that month (a spell that runs on into the next month counts in full in the month it starts, as with years), for the monthly report. All of these include sick leave, so keep them as carefully as the paper records.
+Leave officer → **Download** → **Backup of everything** saves one file with every member, allowance, leave entry and remark, and the rank allowances. Do it monthly and keep it in Files or iCloud Drive. To restore, choose that file under **Import members**: anyone missing is put back with their leave and remarks, and the rank allowances too if none are set.
+
+Remarks in a backup:
+
+- **In it:** remarks on each member's page and on their leave, including those from a grant that was approved.
+- **Not in it:** remarks only on a grant still waiting or turned down. Grants aren't in the backup either.
+- **Restoring** puts a member's remarks back only with that member, as with their leave. A remark deleted from someone still on the list doesn't come back.
+- **Who wrote it and when** are kept as the file says. Each restored remark is marked **restored from a backup**, and the change log notes who restored it and what it said. The file can be edited before it's restored, so the mark matters. Whoever wrote a remark can still delete it if their account is still here.
+- **A backup made before v2.10** has no remarks. It restores as before. **All leave as a spreadsheet** gives one row per spell of leave for Numbers, Excel or Google Sheets. Under **One month's leave**, pick a month and year for just the leave that starts in that month (a spell that runs on into the next month counts in full in the month it starts, as with years), for the monthly report. All of these include sick leave, and the backup has remarks too, so keep them as carefully as the paper records.
 
 ### Change log
 
@@ -178,9 +186,9 @@ v2.0 tracks sick and departmental leave only. Nothing is deleted: the API simply
 
 GitHub Actions runs these on every push (`.github/workflows/ci.yml`):
 
-- `node logic.test.js`: employment numbers, day counts, year rules, balances for both kinds, ranks, allowances by rank (giving out a year, changes following), CSV import, backups, Jamaica-time dates, wording, balances counting grants still waiting, password rules, the overview's totals, sorting and groups, remarks (who may remark where, tidying, grouping, wording).
-- `neon/test/api.test.mjs`: the API against Postgres with `neon/schema.sql`. Sign-in, forged and expired tokens, the public seeing one active member and nothing else, numbers, renumbering, rank allowances saved all together or not at all, import all or nothing, the change log (who, whose, what, when; following a new number; nothing logged when nothing changed or a change is refused; adding the table to an older database), a new password signing out everywhere, the sign-in lockout, each role kept to its own part (and an account without a role refused), grants from sending to approval, rejection or withdrawal, remarks (who may add or read them where, carried over on approval, deleted only by their writer, never public), changing your own password.
-- `neon/test/app.test.mjs`: the app's own `data.js` and screens in Chromium against that API. Signing in, adding, renumbering, rank allowances, a promotion, leave, import, backup and restore, the change log and a member's history, one month's leave as a spreadsheet, as the officer and the public, on a phone-sized and a computer-sized screen. Then the other staff: an Assistant Superintendent granting leave, the leave officer approving it, the Superintendent sorting and downloading the overview without being able to change leave, Change password, and remarks from each role, including what an Assistant Superintendent can and can't read.
+- `node logic.test.js`: employment numbers, day counts, year rules, balances for both kinds, ranks, allowances by rank (giving out a year, changes following), CSV import, backups (remarks included), Jamaica-time dates, wording, balances counting grants still waiting, password rules, the overview's totals, sorting and groups, remarks (who may remark where, tidying, grouping, wording).
+- `neon/test/api.test.mjs`: the API against Postgres with `neon/schema.sql`. Sign-in, forged and expired tokens, the public seeing one active member and nothing else, numbers, renumbering, rank allowances saved all together or not at all, import all or nothing, the change log (who, whose, what, when; following a new number; nothing logged when nothing changed or a change is refused; adding the table to an older database), a new password signing out everywhere, the sign-in lockout, each role kept to its own part (and an account without a role refused), grants from sending to approval, rejection or withdrawal, remarks (who may add or read them where, carried over on approval, deleted only by their writer, never public, in the backup and restored with their member, marked), changing your own password.
+- `neon/test/app.test.mjs`: the app's own `data.js` and screens in Chromium against that API. Signing in, adding, renumbering, rank allowances, a promotion, leave, import, backup and restore, the change log and a member's history, one month's leave as a spreadsheet, as the officer and the public, on a phone-sized and a computer-sized screen. Then the other staff: an Assistant Superintendent granting leave, the leave officer approving it, the Superintendent sorting and downloading the overview without being able to change leave, Change password, and remarks from each role, including what an Assistant Superintendent can and can't read, and a backup with remarks restored.
 
 Then, on `main` only, **deploy-api** puts the API live (see setup step 4).
 

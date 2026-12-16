@@ -437,7 +437,7 @@ export function membersFromCsv(text, existing = []) {
 }
 
 /* A backup made by "Download" → the members in it that aren't in
-   `existing`, with their allowances and leave, checked. Vacation leave in
+   `existing`, with their allowances, leave and remarks, checked. Vacation leave in
    a backup from before v2.0 is left out; `dropped` counts it. */
 export function membersFromBackup(text, existing = []) {
   const out = { add: [], skipped: 0, dropped: 0, problems: [], rankAllowances: null };
@@ -473,6 +473,9 @@ export function membersFromBackup(text, existing = []) {
     // Leave already saved stays restorable even if today's form would refuse it.
     const badEntry = entries.find((e) => checkEntry({ ...e, days: Number(e.days) }, { span: false }));
     if (badEntry) return out.problems.push(`${who}: leave from ${badEntry.start_date || "?"} isn't right.`);
+    const ids = new Set(entries.filter((e) => e.id != null && e.id !== "").map((e) => String(e.id)));
+    const remarks = (Array.isArray(m.remarks) ? m.remarks : []).map((r) => remarkFromBackup(r, ids));
+    if (remarks.some((r) => !r)) return out.problems.push(`${who}: a remark isn't right, or is on leave that isn't in the backup.`);
     if (have.has(emp_no)) return out.skipped++;
     out.dropped += allEntries.length - entries.length;
     out.add.push({
@@ -484,6 +487,7 @@ export function membersFromBackup(text, existing = []) {
       roll_order: rollOrNull(m.roll_order),
       entitlements,
       entries,
+      remarks,
     });
   });
   return out;
@@ -566,10 +570,12 @@ export const logText = {
     const extra = [rankLabel(m.rank), String(m.station || "").trim()].filter(Boolean).map((x) => `, ${x}`).join("");
     return `Added ${m.full_name} (${m.emp_no})${extra}${how}`;
   },
-  memberImported(m, allowances = 0, leave = 0) {
+  memberImported(m, allowances = 0, leave = 0, remarks = 0) {
     const what = [allowances && `${allowances} ${allowances === 1 ? "allowance" : "allowances"}`,
-      leave && `${leave} leave ${leave === 1 ? "entry" : "entries"}`].filter(Boolean).join(" and ");
-    return this.memberAdded(m, ` by import${what ? `, with ${what}` : ""}`);
+      leave && `${leave} leave ${leave === 1 ? "entry" : "entries"}`,
+      remarks && `${remarks} ${remarks === 1 ? "remark" : "remarks"}`].filter(Boolean);
+    const list = what.length > 1 ? `${what.slice(0, -1).join(", ")} and ${what[what.length - 1]}` : what[0];
+    return this.memberAdded(m, ` by import${list ? `, with ${list}` : ""}`);
   },
   memberChanged(before, after) {
     const parts = [];
@@ -630,6 +636,9 @@ export const logText = {
   },
   remarkDeleted(on, body, grant = false) {
     return `Deleted a remark${remarkWhere(on, grant)}: ${quoted(body, REMARK_LOG)}`;
+  },
+  remarkRestored(on, body, by) {
+    return `Restored from a backup, a remark by ${by}${remarkWhere(on, false)}: ${quoted(body, REMARK_LOG)}`;
   },
 };
 const REMARK_LOG = 200;
@@ -792,6 +801,41 @@ export function checkRemark(s) {
   if (t.length > REMARK_MAX) return `Keep it to ${REMARK_MAX} characters (this is ${t.length}).`;
   return "";
 }
+/* ----- remarks in a backup -----
+   The backup keeps the remarks on each member's page and on their leave.
+   Those only on a grant still waiting or turned down stay out, as the
+   grants do (an approved grant's remarks are on its leave). */
+const backupRemark = (r) => ({ entry_id: r.entry_id || null, body: r.body, author_email: r.author_email,
+  author_name: r.author_name || null, author_role: r.author_role, created_at: r.created_at });
+/* `members` (as listed) with each one's `remarks` added from `remarks`
+   (everyone's); `left` counts any on leave that isn't in `members` (added
+   since the list was loaded). */
+export function withRemarks(members, remarks) {
+  const byEmp = new Map((members || []).map((m) => [m.emp_no, { ids: new Set((m.entries || []).map((e) => String(e.id))), list: [] }]));
+  let left = 0;
+  for (const r of [...(remarks || [])].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id - b.id))) {
+    if (!r.entry_id && r.request_id != null) continue;
+    const m = byEmp.get(r.emp_no);
+    if (!m || (r.entry_id && !m.ids.has(String(r.entry_id)))) left++;
+    else m.list.push(backupRemark(r));
+  }
+  return { members: (members || []).map((m) => ({ ...m, remarks: byEmp.get(m.emp_no).list })), left };
+}
+/* One remark from a backup, checked and tidied, or null. `entryIds`: the
+   ids of the member's leave in the same backup. The app and the API both
+   check with this. */
+export function remarkFromBackup(r, entryIds) {
+  if (!r || typeof r !== "object" || typeof r.body !== "string" || checkRemark(r.body)) return null;
+  const entry_id = r.entry_id == null || r.entry_id === "" ? null : String(r.entry_id);
+  if (entry_id && !entryIds.has(entry_id)) return null;
+  const author_email = String(r.author_email ?? "").trim().toLowerCase();
+  const author_name = String(r.author_name ?? "").trim();
+  const at = typeof r.created_at === "string" ? Date.parse(r.created_at) : NaN;
+  if (!author_email || author_email.length > 254 || author_name.length > 254 || !ROLES[r.author_role] || !Number.isFinite(at)) return null;
+  return { entry_id, body: cleanRemark(r.body), author_email, author_name: author_name && author_name !== author_email ? author_name : null,
+    author_role: r.author_role, created_at: new Date(at).toISOString() };
+}
+
 /* A member's remarks sorted into where they belong, oldest first in each:
    { member: [...], entry: { [entry_id]: [...] }, grant: { [request_id]: [...] } }.
    A remark on a grant that's been approved belongs with its leave. */

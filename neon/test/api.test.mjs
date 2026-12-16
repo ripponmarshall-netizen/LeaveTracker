@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import pg from "pg";
+import { withRemarks } from "../../logic.js";
 
 const url = process.env.DATABASE_URL;
 if (!url || /neon\.tech/.test(url)) throw new Error("Set DATABASE_URL to a throwaway local Postgres.");
@@ -40,8 +41,9 @@ await t("CORS and the front door", async () => {
   assert.equal(pre.headers.get("access-control-allow-origin"), "*");
   const front = (await call("GET", "/")).body;
   assert.equal(front.ok, true);
-  assert.equal(front.version, "2.9");
+  assert.equal(front.version, "2.10");
   assert.equal((await admin.query("select to_regclass('remarks') is not null as ok")).rows[0].ok, true, "remarks added too");
+  assert.equal((await admin.query("select count(*)::int n from information_schema.columns where table_name = 'remarks' and column_name = 'restored_at'")).rows[0].n, 1);
   const [cols] = (await admin.query("select count(*)::int n from information_schema.columns where table_name = 'officers' and column_name in ('role', 'name')")).rows;
   assert.equal(cols.n, 2, "the front door brings an older database up to date, so accounts with a role can be added after a deploy");
 });
@@ -548,6 +550,51 @@ await t("remarks: staff only, each role where it may, kept with the leave, delet
   await call("POST", "/officer/members", { original: "JFB14027", emp_no: "JFB14029", ...{ full_name: before.full_name, rank: before.rank, station: before.station, active: true } });
   assert.equal((await call("GET", "/officer/members/JFB14029/remarks")).body.remarks.length, 6);
   await call("POST", "/officer/members", { original: "JFB14029", emp_no: "JFB14027", full_name: before.full_name, rank: before.rank, station: before.station, active: true });
+});
+
+await t("backup: remarks go with each member, and a restore puts them back, marked as restored", async () => {
+  const supt = (await call("POST", "/auth/sign-in", { email: "supt@example.com", password: "supt-pass-123" }, "")).body.token;
+  await call("POST", "/supt/remarks", { emp_no: "JFB14027", body: "Seen by the Superintendent." }, supt);
+  assert.equal((await call("GET", "/officer/remarks", undefined, supt)).status, 403, "the leave officer's backup only");
+  assert.equal((await call("GET", "/officer/remarks", undefined, aspToken)).status, 403);
+  const all = (await call("GET", "/officer/remarks")).body.remarks;
+  assert.deepEqual(all.filter((r) => r.emp_no === "JFB14027").map((r) => r.body),
+    ["Spoke to her about\n\nthe pattern.", "Thanks.", "Cover arranged.", "Checking the roster.", "On the roster now.", "Seen by the Superintendent."],
+    "not “Moved it to September.”: it's only on a grant that was turned down, and grants aren't in the backup");
+  const before = (await call("GET", "/officer/members/JFB14027")).body.member;
+  const was = (await call("GET", "/officer/members/JFB14027/remarks")).body.remarks.filter((r) => r.body !== "Moved it to September.");
+  const { members: [b], left } = withRemarks([before], all);
+  assert.equal(left, 0);
+  assert.equal((await call("DELETE", "/officer/members/JFB14027")).status, 200);
+  assert.deepEqual((await call("GET", "/officer/members/JFB14027/remarks")).body.remarks, [], "deleting a member deletes their remarks");
+
+  // A remark that isn't right, or is on leave that isn't in the backup: nobody added.
+  for (const bad of [{ ...b.remarks[0], entry_id: "gone" }, { ...b.remarks[0], body: "" }, { ...b.remarks[0], author_role: "member" }]) {
+    const r = await call("POST", "/officer/import", { members: [{ ...b, remarks: [bad] }] });
+    assert.equal(r.status, 400, JSON.stringify(bad));
+    assert.match(r.body.error, /^Nobody added: a remark for JFB14027 isn't right/);
+    assert.equal((await call("GET", "/officer/members/JFB14027")).body.member, null);
+  }
+  assert.equal((await call("POST", "/officer/import", { members: [b] })).status, 200);
+  const back = (await call("GET", "/officer/members/JFB14027/remarks")).body.remarks;
+  const key = (r) => [r.body, r.entry_id, r.author_email, r.author_name, r.author_role, new Date(r.created_at).toISOString()];
+  assert.deepEqual(back.map(key), was.map(key), "who wrote each, when, and on which leave, as before");
+  assert.ok(back.every((r) => r.restored_at && r.request_id === null && !was.some((w) => w.id === r.id)), "marked restored; new ids; the grants aren't back");
+  assert.ok(was.every((r) => r.restored_at === null));
+  const entries = (await call("GET", "/officer/members/JFB14027")).body.member.entries;
+  assert.ok(back.filter((r) => r.entry_id).every((r) => entries.some((e) => e.id === r.entry_id)));
+  // Whoever wrote one can still delete it; nobody else.
+  const theirs = back.find((r) => r.author_role === "supt");
+  assert.equal((await call("DELETE", `/officer/remarks/${theirs.id}`)).status, 404);
+  assert.equal((await call("DELETE", `/supt/remarks/${theirs.id}`, undefined, supt)).status, 200);
+  // Logged: the member, then each remark with what it said.
+  const log = (await call("GET", "/officer/log?member=JFB14027&limit=12")).body.entries.map((e) => `${e.officer}: ${e.summary}`);
+  for (const want of [
+    "officer@example.com: Restored from a backup, a remark by Supt. A. Wildman: “Seen by the Superintendent.”",
+    "officer@example.com: Restored from a backup, a remark by Asst. Supt. E. Brown on departmental leave, 4–6 May 2026 (3 days): “Thanks.”",
+    "officer@example.com: Restored from a backup, a remark by officer@example.com: “Spoke to her about the pattern.”",
+  ]) assert.ok(log.includes(want), `${want}\n${log.join("\n")}`);
+  assert.ok(log.some((x) => / by import, with \d+ allowances?, \d+ leave entr(y|ies) and 6 remarks$/.test(x)), log.join("\n"));
 });
 
 await t("anyone signed in can change their own password, and is signed out everywhere else", async () => {
