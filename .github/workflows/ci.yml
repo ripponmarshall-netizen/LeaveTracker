@@ -7,14 +7,6 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
@@ -40,6 +32,14 @@ jobs:
           npm ci --no-audit --no-fund
           npm i --no-save --no-audit --no-fund playwright@1.65.2
           npx playwright install --with-deps chromium
+      # Postgres is already on GitHub's Ubuntu machines, switched off. Started
+      # here rather than pulled from Docker Hub, which limits anonymous pulls.
+      - name: Start Postgres
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -qc "alter user postgres password 'postgres'"
+          pg_isready -h localhost -p 5432
+          psql "$DATABASE_URL" -tAc "select version()"
       - name: The API function against Postgres
         run: node neon/test/api.test.mjs
       - name: The app in a browser against the API
