@@ -40,7 +40,7 @@ await t("CORS and the front door", async () => {
   assert.equal(pre.headers.get("access-control-allow-origin"), "*");
   const front = (await call("GET", "/")).body;
   assert.equal(front.ok, true);
-  assert.equal(front.version, "2.8");
+  assert.equal(front.version, "2.9");
   assert.equal((await admin.query("select to_regclass('remarks') is not null as ok")).rows[0].ok, true, "remarks added too");
   const [cols] = (await admin.query("select count(*)::int n from information_schema.columns where table_name = 'officers' and column_name in ('role', 'name')")).rows;
   assert.equal(cols.n, 2, "the front door brings an older database up to date, so accounts with a role can be added after a deploy");
@@ -506,14 +506,23 @@ await t("remarks: staff only, each role where it may, kept with the leave, delet
   assert.deepEqual(all[0], { ...r1.body.remark }, "oldest first, as saved");
   assert.equal((await call("GET", "/supt/members/JFB14027/remarks", undefined, supt)).body.remarks.length, 8);
   assert.equal((await call("GET", "/officer/members/JFB14027/remarks", undefined, aspToken)).status, 403);
+  // Assistant Superintendents read those on the member's page and their departmental leave, not sick leave's.
+  const aspSees = (await call("GET", "/asupt/members/JFB14027/remarks", undefined, aspToken)).body.remarks.map((r) => r.body);
+  assert.deepEqual(aspSees, ["Spoke to her about\n\nthe pattern.", "Noted.", "Thanks.", "Cover arranged.", "Checking the roster.", "On the roster now."],
+    "no “Cert seen.” (sick leave) or “Moved it to September.” (a grant turned down)");
+  assert.equal((await call("GET", "/asupt/members/JFB14027/remarks", undefined, supt)).status, 403, "only under their own role");
+  assert.equal((await call("GET", "/supt/members/JFB14027/remarks", undefined, aspToken)).status, 403);
   // Never public, never to the Assistant Superintendents' member list.
   const pub = JSON.stringify((await call("GET", "/lookup/JFB14027", undefined, "")).body);
   const aspList = JSON.stringify((await call("GET", "/asupt/members", undefined, aspToken)).body);
-  for (const text of ["Spoke to her", "Cert seen", "Noted.", "remark"]) {
+  for (const text of ["Spoke to her", "Cert seen", "Noted.", "remark"]) { // the list itself carries none
     assert.ok(!pub.includes(text), `public: ${text}`);
     assert.ok(!aspList.includes(text), `ASP list: ${text}`);
   }
   assert.equal((await call("GET", "/officer/members/JFB14027")).body.member.updated_at, u0, "a remark doesn't move the member's updated date: they never see it");
+  await call("POST", "/officer/members", { original: "JFB14027", emp_no: "JFB14027", full_name: before.full_name, rank: before.rank, station: before.station, active: false });
+  assert.equal((await call("GET", "/asupt/members/JFB14027/remarks", undefined, aspToken)).status, 404, "nor for an inactive member");
+  await call("POST", "/officer/members", { original: "JFB14027", emp_no: "JFB14027", full_name: before.full_name, rank: before.rank, station: before.station, active: true });
 
   // Deleted only by whoever wrote it.
   assert.equal((await call("DELETE", `/officer/remarks/${r3.id}`)).status, 404, "not the leave officer, for someone else's");

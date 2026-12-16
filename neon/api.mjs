@@ -17,6 +17,8 @@
    Staff remarks (v2.8) are the one thing everyone signed in can add: the
    leave officer and the Superintendent anywhere, an Assistant
    Superintendent on their own grants. They're never in the public lookup.
+   Assistant Superintendents read those on a member's page and on their
+   departmental leave (v2.9), never those on sick leave.
 
    Neon injects DATABASE_URL. The tables are in neon/schema.sql. */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
@@ -26,7 +28,7 @@ import { attachDatabasePool } from "@neon/functions";
 import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText, rollOrNull, isValidRoll, ROLL_MAX, ROLE_KEYS, GRANT_KIND, checkPassword,
   cleanRemark, checkRemark, canRemark } from "../logic.js";
 
-export const VERSION = "2.8";
+export const VERSION = "2.9";
 
 // Dates stay as "2026-03-05", not JS Dates; numeric columns come back as numbers.
 pg.types.setTypeParser(1082, (v) => v);
@@ -691,6 +693,21 @@ async function memberRemarks(c) {
 }
 app.get("/officer/members/:emp/remarks", memberRemarks);
 app.get("/supt/members/:emp/remarks", memberRemarks);
+/* An Assistant Superintendent, for an active member: the remarks on their
+   page and on their departmental leave. Not those on sick leave (they don't
+   see sick leave at all), nor on grants still waiting or turned down
+   (their own come with their grants). */
+app.get("/asupt/members/:emp/remarks", async (c) => {
+  const emp = empNo(c.req.param("emp"));
+  const { rows: [m] } = await pool.query("select active from members where emp_no = $1", [emp]);
+  if (!m?.active) throw new Problem(404, "That member isn't on the list any more. Reload.");
+  const { rows } = await pool.query(
+    `select ${REMARK_COLS} from remarks x where x.emp_no = $1 and (
+       (x.entry_id is null and x.request_id is null)
+       or exists (select 1 from entries e where e.id = x.entry_id and e.kind = $2))
+     order by created_at, id`, [emp, GRANT_KIND]);
+  return c.json({ remarks: rows });
+});
 
 /* Where a remark goes, checked: the member, and the leave or grant (with
    the other half of the pair if there is one), plus what the log calls it. */

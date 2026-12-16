@@ -768,8 +768,9 @@ export function statsCsv(rows, year) {
    Staff comments, never shown to the member: on a member's page, on one
    spell of leave, or on a grant (they stay with it when it's approved).
    The leave officer and the Superintendent remark anywhere; an Assistant
-   Superintendent only on grants (the API checks they're their own). Only
-   whoever wrote a remark can delete it. */
+   Superintendent only on grants (the API checks they're their own); they
+   read those on a member's page and on departmental leave too, never those
+   on sick leave. Only whoever wrote a remark can delete it. */
 export const REMARK_MAX = 1000;
 export const REMARK_PLACES = { officer: ["member", "entry", "grant"], supt: ["member", "entry", "grant"], asupt: ["grant"] };
 export const canRemark = (role, place) => !!REMARK_PLACES[role]?.includes(place);
