@@ -3,7 +3,8 @@
    every call the app makes, as the officer and as the public, then the
    lookup, officer list, promotion and rank-allowance screens; then the
    other staff: an Assistant Superintendent grants departmental leave, the
-   leave officer approves it, and the Superintendent looks, read only.
+   leave officer approves it, and the Superintendent looks, read only; and
+   staff remarks on members, on leave and on grants.
    Run: DATABASE_URL=postgres://… node neon/test/app.test.mjs
    The database is wiped first, so never point this at the live one.
    Needs Playwright with Chromium. */
@@ -25,7 +26,7 @@ const SITE = 8769, API = 8770;
 // Assistant Superintendents and the Superintendent.
 const db = new pg.Client({ connectionString: url });
 await db.connect();
-await db.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log, leave_requests cascade");
+await db.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log, leave_requests, remarks cascade");
 await db.query(fs.readFileSync(path.join(root, "neon/schema.sql"), "utf8"));
 await db.query(`insert into officers (email, pass_hash, role, name) values
   ('officer@example.com', crypt('secret123', gen_salt('bf', 4)), 'officer', null),
@@ -570,10 +571,11 @@ try {
   const vs = desk.locator(".lt-modal.is-sheet"); await vs.waitFor(); await desk.waitForTimeout(600);
   const vsText = (await vs.textContent()).replace(/\s+/g, " ");
   if (!vsText.includes("Sick leave") || !vsText.includes("Granted by Asst. Supt. E. Brown.")) throw new Error("UI overview member: " + vsText.slice(0, 400));
-  if (await vs.getByRole("button", { name: /Add|Edit|Delete|Save/ }).count()) throw new Error("UI overview member: can change things");
+  if (await vs.getByRole("button", { name: /Add leave|Edit|Delete member|Save/ }).count()) throw new Error("UI overview member: can change leave");
+  if (!(await vs.locator(".lt-member-remarks").getByRole("button", { name: "Add remark" }).count())) throw new Error("UI overview member: no way to add a remark");
   if (out) await desk.screenshot({ path: `${out}/E9b-overview-member.png` });
   await desk.keyboard.press("Escape"); await vs.waitFor({ state: "detached" });
-  console.log("✓ UI: the Superintendent sorts everyone's leave any way, by station, downloads it, and can't change a thing");
+  console.log("✓ UI: the Superintendent sorts everyone's leave any way, by station, downloads it, and can't change leave (only add remarks)");
 
   // UI: change password, from the head of any staff screen.
   await desk.getByRole("button", { name: "Change password" }).click();
@@ -591,6 +593,94 @@ try {
   if (!pwOk) throw new Error("UI change password: not saved");
   await desk.reload(); await desk.locator(".lt-orow").first().waitFor();
   console.log("✓ UI: change password checks the new one, saves it, and stays signed in");
+
+  /* ------------------------------------------------------- remarks */
+  await pgx.evaluate(() => localStorage.removeItem("lt:officer"));
+  await pgx.goto(`http://localhost:${SITE}/`); await pgx.waitForSelector("#emp");
+  const rem = await pgx.evaluate(async () => {
+    const { api } = await import("/data.js");
+    const out = [];
+    const ok = (cond, msg) => { if (!cond) throw new Error("FAILED: " + msg); out.push("✓ " + msg); };
+    const fails = async (p, re, msg) => { try { await p; } catch (e) { ok(re.test(e.message), `${msg} (“${e.message}”)`); return; } throw new Error("FAILED (no error): " + msg); };
+    await api.signIn("officer@example.com", "secret123");
+    const tw = await api.getMember("JFB21056");
+    const sick = tw.entries.find((e) => e.kind === "sick");
+    const r1 = await api.addRemark({ emp_no: "21056" }, "  Spoke to her  on return. ");
+    ok(r1.body === "Spoke to her on return." && r1.author_role === "officer" && r1.entry_id === null, "remarks: the leave officer remarks on a member's page");
+    const r2 = await api.addRemark({ emp_no: "JFB21056", entry_id: sick.id }, "Cert seen.\nBack on full duty.");
+    ok(r2.entry_id === sick.id && r2.body === "Cert seen.\nBack on full duty.", "and on one spell of leave, line breaks kept");
+    await fails(api.addRemark({ emp_no: "JFB21056" }, "   "), /Write the remark first/, "an empty remark is refused");
+    ok((await api.memberRemarks("JFB21056")).map((r) => r.id).join() === `${r1.id},${r2.id}`, "a member's remarks, oldest first");
+    await api.signOut();
+
+    await api.signIn("asp@example.com", "asp-pass-1");
+    await fails(api.addRemark({ emp_no: "JFB21056" }, "Hello"), /own grants only/, "an Assistant Superintendent can't remark on a member's page");
+    await fails(api.memberRemarks("JFB21056"), /can't do that/, "or read a member's remarks");
+    const [g] = (await api.myGrants()).filter((x) => x.emp_no === "JFB21056");
+    const r3 = await api.addRemark({ emp_no: "JFB21056", request_id: g.id }, "Family matter, as discussed.");
+    ok(r3.request_id === g.id && r3.entry_id && r3.author_name === "Asst. Supt. E. Brown", "but can on their own grant, and it goes with the approved leave");
+    await api.signOut();
+
+    await api.signIn("supt@example.com", "blue-mountain-coffee");
+    const all = await api.memberRemarks("JFB21056");
+    ok(all.length === 3 && all[2].body === "Family matter, as discussed.", "the Superintendent reads them all");
+    await fails(api.deleteRemark(r1.id), /isn't yours/, "and can't delete someone else's");
+    const r4 = await api.addRemark({ emp_no: "JFB21056" }, "Noted.");
+    await api.deleteRemark(r4.id);
+    ok((await api.memberRemarks("JFB21056")).length === 3, "but can add and delete their own");
+    await api.signOut();
+    const pub = JSON.stringify(await api.lookup("21056"));
+    ok(!/Spoke to her|Cert seen|Family matter, as|remark/i.test(pub), "never in the member's own lookup");
+    return out;
+  });
+  console.log(rem.join("\n"));
+
+  // UI: the leave officer, a member's sheet: remarks on their page and on a spell of leave.
+  await signIn(pg2, "officer@example.com", "secret123");
+  await pg2.locator(".lt-member", { hasText: "Tashana Williams" }).first().click();
+  const ts = pg2.locator(".lt-modal.is-sheet"); await ts.waitFor();
+  const mr = ts.locator(".lt-member-remarks");
+  await mr.getByText("Spoke to her on return.").waitFor();
+  await mr.getByLabel("New remark").fill("Asked to see the welfare officer.");
+  await mr.getByRole("button", { name: "Add remark" }).click();
+  await mr.getByText("Asked to see the welfare officer.").waitFor();
+  const er = ts.locator(".lt-entry:has-text('10 Jun') + .lt-entry-remarks");
+  await er.locator(".lt-remarks-toggle").click();
+  await er.getByText("Back on full duty.").waitFor();
+  if (out) { await pg2.waitForTimeout(500); await pg2.screenshot({ path: `${out}/E10-remarks-officer.png` }); }
+  const [{ n: mrn }] = await q("select count(*)::int n from remarks where emp_no = 'JFB21056' and entry_id is null and request_id is null");
+  if (mrn !== 2) throw new Error("UI remark on the member's page: " + mrn);
+  await mr.locator(".lt-remark", { hasText: "Asked to see the welfare officer." }).getByRole("button", { name: "Delete this remark" }).click();
+  await pg2.locator("[role=alertdialog]").getByRole("button", { name: "Delete" }).click();
+  await mr.getByText("Asked to see the welfare officer.").waitFor({ state: "detached" });
+  await ts.getByRole("button", { name: "Close" }).first().click(); await ts.waitFor({ state: "detached" });
+  console.log("✓ UI: the leave officer adds and deletes remarks on a member's page, and reads them on their leave");
+
+  // UI: an Assistant Superintendent remarks on their grant.
+  await phone.reload();
+  const gcard = phone.locator(".lt-grant", { hasText: "Shanique Reid" });
+  await gcard.locator(".lt-remarks-toggle").click();
+  await gcard.getByLabel("New remark").fill("He asked for the Monday too.");
+  await gcard.getByRole("button", { name: "Add remark" }).click();
+  await gcard.getByText("He asked for the Monday too.").waitFor();
+  const [ar] = await q("select request_id, entry_id, author_role from remarks where body = 'He asked for the Monday too.'");
+  if (!ar?.request_id || !ar.entry_id || ar.author_role !== "asupt") throw new Error("UI grant remark: " + JSON.stringify(ar));
+  if (await phone.locator(".lt-member-remarks").count()) throw new Error("UI: an Assistant Superintendent sees member remarks");
+  console.log("✓ UI: an Assistant Superintendent remarks on their own grant");
+
+  // UI: the Superintendent sees it on the leave, and remarks on the member's page.
+  await desk.reload(); await desk.locator(".lt-orow").first().waitFor();
+  await desk.locator(".lt-orow", { hasText: "Shanique Reid" }).click();
+  const ss = desk.locator(".lt-modal.is-sheet"); await ss.waitFor();
+  const lr = ss.locator(".lt-entry-remarks", { hasText: "1 remark" });
+  await lr.locator(".lt-remarks-toggle").click();
+  await lr.getByText("He asked for the Monday too.").waitFor();
+  await ss.locator(".lt-member-remarks").getByLabel("New remark").fill("Good record.");
+  await ss.locator(".lt-member-remarks").getByRole("button", { name: "Add remark" }).click();
+  await ss.locator(".lt-member-remarks").getByText("Good record.").waitFor();
+  if (out) { await desk.waitForTimeout(500); await desk.screenshot({ path: `${out}/E11-remarks-supt.png` }); }
+  if (await ss.getByRole("button", { name: /Add leave|Edit|Save/ }).count()) throw new Error("UI: the Superintendent's sheet can change leave");
+  console.log("✓ UI: the Superintendent reads remarks on leave and adds their own on a member's page");
   if (errs.length) throw new Error("page errors: " + JSON.stringify(errs));
   console.log("✓ App against the API: all checks passed");
 } finally {

@@ -556,9 +556,9 @@ export function leaveText(e) {
   return `${label}, ${fmtRange(e.start_date, e.end_date, true)} (${fmtDays(e.days)}${cert})`;
 }
 const lower1 = (s) => s.charAt(0).toLowerCase() + s.slice(1);
-const quoted = (s) => {
+const quoted = (s, max = 60) => {
   const t = String(s || "").trim().replace(/\s+/g, " ");
-  return `“${t.length > 60 ? t.slice(0, 57) + "…" : t}”`;
+  return `“${t.length > max ? t.slice(0, max - 3) + "…" : t}”`;
 };
 const orDash = (s) => String(s ?? "").trim() || "–";
 export const logText = {
@@ -623,7 +623,17 @@ export const logText = {
   grantRejected(e, by, reason) {
     return `Didn't approve ${lower1(leaveText(e))}, granted by ${by}: ${quoted(reason)}`;
   },
+  /* Staff remarks. `on` is the leave (or grant) remarked on, or null for
+     the member's page; `grant` when it's a grant not (yet) on the record. */
+  remarkAdded(on, body, grant = false) {
+    return `Remark${remarkWhere(on, grant)}: ${quoted(body, REMARK_LOG)}`;
+  },
+  remarkDeleted(on, body, grant = false) {
+    return `Deleted a remark${remarkWhere(on, grant)}: ${quoted(body, REMARK_LOG)}`;
+  },
 };
+const REMARK_LOG = 200;
+const remarkWhere = (on, grant) => (!on ? "" : grant ? ` on the grant of ${lower1(leaveText(on))}` : ` on ${lower1(leaveText(on))}`);
 
 /* ----- who signs in -----
    The leave officer keeps the records. Assistant Superintendents grant
@@ -752,4 +762,45 @@ export function statsCsv(rows, year) {
     out.push(line);
   }
   return out.map((l) => l.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
+/* ----- remarks -----
+   Staff comments, never shown to the member: on a member's page, on one
+   spell of leave, or on a grant (they stay with it when it's approved).
+   The leave officer and the Superintendent remark anywhere; an Assistant
+   Superintendent only on grants (the API checks they're their own). Only
+   whoever wrote a remark can delete it. */
+export const REMARK_MAX = 1000;
+export const REMARK_PLACES = { officer: ["member", "entry", "grant"], supt: ["member", "entry", "grant"], asupt: ["grant"] };
+export const canRemark = (role, place) => !!REMARK_PLACES[role]?.includes(place);
+/* Tidy what was typed: line breaks kept (at most one blank line), spaces
+   within a line squeezed. */
+export function cleanRemark(s) {
+  return String(s ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.replace(/[ \t\u00a0]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+/* An error for a remark as typed, or "". */
+export function checkRemark(s) {
+  const t = cleanRemark(s);
+  if (!t) return "Write the remark first.";
+  if (t.length > REMARK_MAX) return `Keep it to ${REMARK_MAX} characters (this is ${t.length}).`;
+  return "";
+}
+/* A member's remarks sorted into where they belong, oldest first in each:
+   { member: [...], entry: { [entry_id]: [...] }, grant: { [request_id]: [...] } }.
+   A remark on a grant that's been approved belongs with its leave. */
+export function groupRemarks(list) {
+  const out = { member: [], entry: {}, grant: {} };
+  const sorted = [...(list || [])].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id - b.id));
+  for (const r of sorted) {
+    if (r.entry_id) (out.entry[r.entry_id] ||= []).push(r);
+    else if (r.request_id != null) (out.grant[r.request_id] ||= []).push(r);
+    else out.member.push(r);
+  }
+  return out;
 }
