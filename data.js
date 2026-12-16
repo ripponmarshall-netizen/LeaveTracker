@@ -3,7 +3,7 @@
    Tracker API, a Neon Function next to the Postgres database (neon/api.mjs).
    Without it the app runs a demo on this device only (made-up members, kept
    in localStorage), so it can be tried before Neon is set up. */
-import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear, logText, rollOrNull, sortMembers } from "./logic.js";
+import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear, logText, rollOrNull, sortMembers, GRANT_KIND, checkEntry } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
 const API = String(cfg.api || "").replace(/\/+$/, "");
@@ -73,6 +73,42 @@ const detailFields = (f) => ({
 });
 const newId = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Math.random()).slice(2) + Date.now()).slice(0, 20);
 const safeId = (id) => (/^[A-Za-z0-9_-]{1,40}$/.test(String(id || "")) ? String(id) : newId());
+/* Leave an Assistant Superintendent granted, as the screens use it. */
+const shapeGrant = (r) => ({
+  id: r.id,
+  emp_no: r.emp_no,
+  member_name: r.member_name || "",
+  rank: r.rank || "",
+  station: r.station || "",
+  kind: r.kind || GRANT_KIND,
+  start_date: r.start_date,
+  end_date: r.end_date,
+  days: Number(r.days),
+  note: r.note || "",
+  status: r.status,
+  granted_name: r.granted_name || r.granted_email || "",
+  granted_email: r.granted_email || "",
+  granted_at: asISO(r.granted_at),
+  decided_by: r.decided_by || "",
+  decided_at: asISO(r.decided_at),
+  reason: r.reason || "",
+});
+/* A member as an Assistant Superintendent sees them: departmental leave
+   only, and grants still waiting. */
+const shapeForGrants = (row) => ({
+  ...shape(row),
+  pending: (row.pending || []).map((p) => ({ id: p.id, start_date: p.start_date, end_date: p.end_date, days: Number(p.days), granted_name: p.granted_name || "" })),
+});
+const grantRow = (empNo, e) => ({
+  emp_no: normaliseEmpNo(empNo),
+  start_date: e.start_date,
+  end_date: e.end_date,
+  days: Number(e.days),
+  note: String(e.note || "").trim() || null,
+});
+/* Who's signed in: { email, role, name }. */
+const whoFrom = (t) => (t ? { email: t.email, role: t.role || null, name: t.name || null } : null);
+
 /* A whole member as imported or restored from a backup. */
 const fullRecord = (m) => ({
   emp_no: m.emp_no,
@@ -81,8 +117,10 @@ const fullRecord = (m) => ({
   entries: Object.fromEntries((m.entries || []).map((e) => [safeId(e.id), entryRow(e)])),
 });
 /* ================================================================ Neon */
-/* Every call goes to the API function. The officer's sign-in token (12 hours)
-   is kept in this browser and sent as a bearer token: no cookies. */
+/* Every call goes to the API function. The sign-in token (12 hours) is kept
+   in this browser and sent as a bearer token: no cookies. It also says who
+   signed in and their role, so the right screen shows at once; the API
+   checks the role itself on every call. */
 const TOKEN_KEY = "lt:officer";
 const TIMEOUT_MS = 30_000;
 const listeners = new Set();
@@ -96,9 +134,11 @@ function readToken() {
 function setToken(t) {
   if (t) localStorage.setItem(TOKEN_KEY, JSON.stringify(t));
   else localStorage.removeItem(TOKEN_KEY);
-  const user = t ? { email: t.email } : null;
+  const user = whoFrom(t);
   listeners.forEach((fn) => fn(user));
 }
+/* The read-only calls the Superintendent shares with the leave officer. */
+const readBase = () => (readToken()?.role === "supt" ? "/supt" : "/officer");
 async function call(method, path, body, { officer = true } = {}) {
   const headers = { "content-type": "application/json" };
   if (officer) {
@@ -135,8 +175,7 @@ const neonBackend = {
     return shape((await call("GET", `/lookup/${enc(n)}`, undefined, { officer: false })).member);
   },
   async getUser() {
-    const t = readToken();
-    return t ? { email: t.email } : null;
+    return whoFrom(readToken());
   },
   async onAuthChange(fn) {
     listeners.add(fn);
@@ -149,14 +188,25 @@ const neonBackend = {
   async signOut() {
     setToken(null);
   },
+  /* Who's signed in, as the API sees it now ({ email, role, name }). Keeps
+     the stored role up to date (a sign-in from before v2.7 has none). */
+  async whoAmI() {
+    const me = await call("GET", "/auth/me");
+    const t = readToken();
+    if (t && (t.role !== me.role || t.name !== me.name)) localStorage.setItem(TOKEN_KEY, JSON.stringify({ ...t, role: me.role, name: me.name }));
+    return me;
+  },
   async isAdmin() {
     try {
-      await call("GET", "/officer/me");
-      return true;
+      return (await neonBackend.whoAmI()).role === "officer";
     } catch (e) {
       if (!readToken()) return false;
       throw e;
     }
+  },
+  /* A new password signs out every other device; this one carries on. */
+  async changePassword(current, next) {
+    setToken(await call("POST", "/auth/password", { current, next }));
   },
   async listMembers() {
     return (await call("GET", "/officer/members")).members.map(shape);
@@ -209,7 +259,38 @@ const neonBackend = {
     const q = new URLSearchParams();
     if (member) q.set("member", member);
     if (before) q.set("before", before);
-    return call("GET", `/officer/log${q.size ? `?${q}` : ""}`);
+    return call("GET", `${readBase()}/log${q.size ? `?${q}` : ""}`);
+  },
+
+  /* ----- granted leave ----- */
+  /* Assistant Superintendents: active members with their departmental
+     leave and any grants waiting; their own grants; grant; take one back. */
+  async grantMembers() {
+    return (await call("GET", "/asupt/members")).members.map(shapeForGrants);
+  },
+  async myGrants() {
+    return (await call("GET", "/asupt/requests")).grants.map(shapeGrant);
+  },
+  async sendGrant(empNo, e) {
+    return (await call("POST", "/asupt/requests", grantRow(empNo, e))).id;
+  },
+  async withdrawGrant(id) {
+    await call("DELETE", `/asupt/requests/${enc(id)}`);
+  },
+  /* The leave officer (and, read only, the Superintendent): grants
+     waiting ("pending", oldest first) or decided ("decided", newest first). */
+  async listGrants({ status = "pending" } = {}) {
+    return (await call("GET", `${readBase()}/requests?status=${enc(status)}`)).grants.map(shapeGrant);
+  },
+  async approveGrant(id) {
+    return call("POST", `/officer/requests/${enc(id)}/approve`, {});
+  },
+  async rejectGrant(id, reason) {
+    await call("POST", `/officer/requests/${enc(id)}/reject`, { reason });
+  },
+  /* The Superintendent: every member, read only. */
+  async overviewMembers() {
+    return (await call("GET", "/supt/members")).members.map(shape);
   },
 };
 
@@ -230,6 +311,16 @@ const DEMO_RANKS_KEY = "lt:demo:v4:ranks";
 });
 const SESSION_KEY = "lt:demo:session";
 const DEMO_LOG_KEY = "lt:demo:v4:log";
+const DEMO_GRANTS_KEY = "lt:demo:v4:grants";
+/* In the demo the email picks the role: asp… an Assistant Superintendent,
+   supt… the Superintendent, anything else the leave officer. */
+export const DEMO_ACCOUNTS = { officer: "officer@demo", asupt: "asp@demo", supt: "supt@demo" };
+function demoAccount(email) {
+  const e = String(email || "").trim().toLowerCase();
+  if (/^(asp|asst)/.test(e)) return { email: e, role: "asupt", name: "Asst. Supt. M. Henry" };
+  if (/^supt/.test(e)) return { email: e, role: "supt", name: "Supt. (demo)" };
+  return { email: e, role: "officer", name: null };
+}
 const wait = (ms = 350) => new Promise((r) => setTimeout(r, ms));
 const uid = newId;
 
@@ -307,6 +398,44 @@ function demoLog(m, action, summary) {
 function save(list) {
   localStorage.setItem(DEMO_KEY, JSON.stringify(list));
 }
+/* The demo's granted leave: two waiting for the leave officer to start with. */
+function loadGrants() {
+  try {
+    const v = JSON.parse(localStorage.getItem(DEMO_GRANTS_KEY));
+    if (Array.isArray(v)) return v;
+  } catch {}
+  const y = currentYear();
+  const by = { granted_email: DEMO_ACCOUNTS.asupt, granted_name: demoAccount(DEMO_ACCOUNTS.asupt).name, status: "pending", kind: GRANT_KIND,
+    decided_by: "", decided_at: null, reason: "" };
+  const g = [
+    { id: 1, emp_no: "JFB19015", start_date: `${y}-12-28`, end_date: `${y}-12-30`, days: 3, note: "Family matter.", granted_at: new Date(Date.now() - 2 * 86400000).toISOString(), ...by },
+    { id: 2, emp_no: "JFB21056", start_date: `${y}-12-21`, end_date: `${y}-12-22`, days: 2, note: "", granted_at: new Date(Date.now() - 3600000).toISOString(), ...by },
+  ];
+  saveGrants(g);
+  return g;
+}
+function saveGrants(g) {
+  localStorage.setItem(DEMO_GRANTS_KEY, JSON.stringify(g));
+}
+const demoUser = () => {
+  try {
+    return JSON.parse(sessionStorage.getItem(SESSION_KEY));
+  } catch {
+    return null;
+  }
+};
+/* With the member's current name, rank and station, as the API joins them. */
+function withMember(g, list = load()) {
+  const m = list.find((x) => x.emp_no === g.emp_no);
+  return shapeGrant({ ...g, member_name: m?.full_name, rank: m?.rank, station: m?.station });
+}
+function demoGrant(id) {
+  const all = loadGrants();
+  const g = all.find((x) => x.id === +id);
+  if (!g) throw new AppError("That grant no longer exists. Reload.");
+  if (g.status !== "pending") throw new AppError(`That grant has already been ${g.status === "rejected" ? "turned down" : g.status}. Reload.`);
+  return { all, g };
+}
 function touch(m) {
   m.updated_at = new Date().toISOString();
 }
@@ -333,7 +462,7 @@ const demoBackend = {
     await wait();
     if (!email.trim()) throw new AppError("Enter your email address.");
     if (password !== DEMO_PASSWORD) throw new AppError(`Wrong password. In the demo it's “${DEMO_PASSWORD}”.`);
-    const user = { email: email.trim() };
+    const user = demoAccount(email);
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(user));
     authListeners.forEach((f) => f(user));
     return user;
@@ -342,8 +471,17 @@ const demoBackend = {
     sessionStorage.removeItem(SESSION_KEY);
     authListeners.forEach((f) => f(null));
   },
+  async whoAmI() {
+    const u = demoUser();
+    if (!u) throw new AppError("Your sign-in has expired. Sign in again.");
+    return u.role ? u : demoAccount(u.email); // a demo sign-in from before v2.7
+  },
   async isAdmin() {
-    return true;
+    return demoUser() ? (await demoBackend.whoAmI()).role === "officer" : false;
+  },
+  async changePassword() {
+    await wait();
+    throw new AppError(`Passwords can't be changed in the demo. It's always “${DEMO_PASSWORD}”.`);
   },
   async listMembers() {
     await wait(300);
@@ -474,11 +612,88 @@ const demoBackend = {
     const page = log.slice(-50).reverse();
     return { entries: page, more: log.length > 50 };
   },
+  async grantMembers() {
+    await wait(300);
+    const grants = loadGrants().filter((g) => g.status === "pending");
+    return sortMembers(load().filter((m) => m.active).map(shape), "roll").map((m) => ({
+      ...m,
+      // Departmental leave only, as the API gives it.
+      entitlements: m.entitlements.map((e) => ({ year: e.year, ...Object.fromEntries(KIND_KEYS.map((k) => [KINDS[k].col, k === GRANT_KIND ? e[KINDS[k].col] : null])) })),
+      entries: m.entries.filter((e) => e.kind === GRANT_KIND).map((e) => ({ ...e, note: "", certified: false })),
+      pending: grants.filter((g) => g.emp_no === m.emp_no).map(({ id, start_date, end_date, days, granted_name }) => ({ id, start_date, end_date, days, granted_name })),
+    }));
+  },
+  async myGrants() {
+    await wait(200);
+    const me = demoUser()?.email;
+    const list = load();
+    return loadGrants().filter((g) => g.granted_email === me).reverse().map((g) => withMember(g, list));
+  },
+  async sendGrant(empNo, e) {
+    await wait(300);
+    const u = await demoBackend.whoAmI();
+    const row = { ...grantRow(empNo, e), kind: GRANT_KIND };
+    const why = checkEntry(row);
+    if (why) throw new AppError(why);
+    const m = load().find((x) => x.emp_no === row.emp_no && x.active);
+    if (!m) throw new AppError("That member isn't on the list any more. Reload.");
+    const all = loadGrants();
+    const id = (all[all.length - 1]?.id || 0) + 1;
+    all.push({ id, ...row, note: row.note || "", status: "pending", granted_email: u.email, granted_name: u.name, granted_at: new Date().toISOString(), decided_by: "", decided_at: null, reason: "" });
+    saveGrants(all);
+    demoLog(m, "grant.send", logText.grantSent(row));
+    return id;
+  },
+  async withdrawGrant(id) {
+    await wait(200);
+    const { all, g } = demoGrant(id);
+    if (g.granted_email !== demoUser()?.email) throw new AppError("That grant no longer exists. Reload.");
+    Object.assign(g, { status: "withdrawn", decided_by: g.granted_email, decided_at: new Date().toISOString() });
+    saveGrants(all);
+    demoLog(load().find((x) => x.emp_no === g.emp_no), "grant.withdraw", logText.grantWithdrawn(g));
+  },
+  async listGrants({ status = "pending" } = {}) {
+    await wait(200);
+    const list = load(), all = loadGrants();
+    if (status === "decided")
+      return all.filter((g) => g.status !== "pending").sort((a, b) => (a.decided_at < b.decided_at ? 1 : -1)).map((g) => withMember(g, list));
+    return all.filter((g) => g.status === "pending").map((g) => withMember(g, list));
+  },
+  async approveGrant(id) {
+    await wait(300);
+    const { all, g } = demoGrant(id);
+    const list = load();
+    const m = list.find((x) => x.emp_no === g.emp_no);
+    if (!m) throw new AppError("That member no longer exists. Reload the list.");
+    const by = g.granted_name || g.granted_email;
+    const row = entryRow({ ...g, certified: false, note: `Granted by ${by}.` });
+    const entry_id = uid();
+    m.entries.push({ id: entry_id, ...row });
+    touch(m);
+    save(list);
+    Object.assign(g, { status: "approved", decided_by: demoUser()?.email || "demo", decided_at: new Date().toISOString(), entry_id });
+    saveGrants(all);
+    demoLog(m, "grant.approve", logText.grantApproved(row, by));
+    return { emp_no: m.emp_no, entry_id };
+  },
+  async rejectGrant(id, reason) {
+    await wait(250);
+    const why = String(reason || "").trim().replace(/\s+/g, " ");
+    if (!why) throw new AppError("Say why, so the Assistant Superintendent knows.");
+    const { all, g } = demoGrant(id);
+    Object.assign(g, { status: "rejected", decided_by: demoUser()?.email || "demo", decided_at: new Date().toISOString(), reason: why });
+    saveGrants(all);
+    demoLog(load().find((x) => x.emp_no === g.emp_no), "grant.reject", logText.grantRejected(g, g.granted_name || g.granted_email, why));
+  },
+  async overviewMembers() {
+    return demoBackend.listMembers();
+  },
   /* Demo only: put the made-up members back. */
   async reset() {
     localStorage.removeItem(DEMO_KEY);
     localStorage.removeItem(DEMO_RANKS_KEY);
     localStorage.removeItem(DEMO_LOG_KEY);
+    localStorage.removeItem(DEMO_GRANTS_KEY);
   },
 };
 

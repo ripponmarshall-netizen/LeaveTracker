@@ -53,9 +53,11 @@ create table if not exists rank_allowances (
   dept_days numeric(4,1) check (dept_days between 0 and 366)
 );
 
--- The leave officer(s). Passwords are stored only as bcrypt hashes.
--- Add one (see README): insert into officers (email, pass_hash)
---   values ('officer@example.com', crypt('a long password', gen_salt('bf', 12)));
+-- Everyone who signs in: the leave officer, the Assistant Superintendents
+-- and the Superintendent (each with a role, below). Passwords are stored
+-- only as bcrypt hashes. Add one (see README): insert into officers
+--   (email, pass_hash, role, name) values ('officer@example.com',
+--   crypt('a long password', gen_salt('bf', 12)), 'officer', 'Leave officer');
 create table if not exists officers (
   id            bigint generated always as identity primary key,
   email         text not null unique check (email = lower(btrim(email))),
@@ -104,6 +106,45 @@ create index if not exists change_log_member on change_log (member_uid, id);
 -- officer's list follows it; members without one come after, A–Z.
 -- The API adds it to an older database by itself.
 alter table members add column if not exists roll_order int check (roll_order between 1 and 9999);
+
+-- Who signs in (v2.7). Every account in officers has a role:
+--   officer  the leave officer: keeps the records
+--   asupt    an Assistant Superintendent: grants departmental leave, which
+--            waits for the leave officer to approve it (leave_requests)
+--   supt     the Superintendent: sees everything, changes nothing
+-- There's no default, so an account added without a role is refused rather
+-- than made a leave officer. `name` is how the app shows them
+-- ("Asst. Supt. E. Brown"). The API adds all this to an older database itself.
+alter table officers add column if not exists role text not null default 'officer'
+  check (role in ('officer', 'asupt', 'supt'));
+alter table officers alter column role drop default;
+alter table officers add column if not exists name text check (length(name) <= 80);
+
+-- Departmental leave granted by an Assistant Superintendent. It waits here
+-- until the leave officer approves it (it then becomes a leave entry,
+-- entry_id) or doesn't (reason). Withdrawn: taken back by whoever granted
+-- it. Nothing here is on a member's record until it's approved.
+create table if not exists leave_requests (
+  id            bigint generated always as identity primary key,
+  emp_no        text not null references members (emp_no) on update cascade on delete cascade,
+  kind          text not null check (kind in ('sick', 'departmental')),
+  start_date    date not null,
+  end_date      date not null check (end_date >= start_date),
+  days          numeric(4,1) not null check (days > 0 and days <= 366),
+  note          text check (length(note) <= 500),  -- for the leave officer only
+  status        text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'withdrawn')),
+  granted_by    bigint references officers (id) on delete set null,
+  granted_email text not null,
+  granted_name  text,
+  granted_at    timestamptz not null default now(),
+  decided_by    text,  -- email of whoever approved it, didn't, or withdrew it
+  decided_at    timestamptz,
+  reason        text check (length(reason) <= 500),
+  entry_id      text
+);
+create index if not exists leave_requests_status on leave_requests (status, granted_at);
+create index if not exists leave_requests_by on leave_requests (granted_by, granted_at);
+create index if not exists leave_requests_emp on leave_requests (emp_no);
 
 -- A new password signs the officer out on every device.
 create or replace function officers_bump_token() returns trigger language plpgsql as $$

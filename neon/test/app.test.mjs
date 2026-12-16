@@ -1,7 +1,9 @@
 /* The app's own data layer (data.js) and screens in a real browser, against
    the API function (neon/api.mjs) on a local Postgres with neon/schema.sql:
    every call the app makes, as the officer and as the public, then the
-   lookup, officer list, promotion and rank-allowance screens.
+   lookup, officer list, promotion and rank-allowance screens; then the
+   other staff: an Assistant Superintendent grants departmental leave, the
+   leave officer approves it, and the Superintendent looks, read only.
    Run: DATABASE_URL=postgres://… node neon/test/app.test.mjs
    The database is wiped first, so never point this at the live one.
    Needs Playwright with Chromium. */
@@ -19,12 +21,17 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const out = process.env.SHOTS || ""; // a folder, to also save screenshots
 const SITE = 8769, API = 8770;
 
-// Start from nothing but the officer.
+// Start from nothing but the staff accounts: the leave officer, two
+// Assistant Superintendents and the Superintendent.
 const db = new pg.Client({ connectionString: url });
 await db.connect();
-await db.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log cascade");
+await db.query("drop table if exists members, entitlements, entries, rank_allowances, officers, login_failures, app_secret, change_log, leave_requests cascade");
 await db.query(fs.readFileSync(path.join(root, "neon/schema.sql"), "utf8"));
-await db.query("insert into officers (email, pass_hash) values ('officer@example.com', crypt('secret123', gen_salt('bf', 4)))");
+await db.query(`insert into officers (email, pass_hash, role, name) values
+  ('officer@example.com', crypt('secret123', gen_salt('bf', 4)), 'officer', null),
+  ('asp@example.com', crypt('asp-pass-1', gen_salt('bf', 4)), 'asupt', 'Asst. Supt. E. Brown'),
+  ('asp2@example.com', crypt('asp-pass-2', gen_salt('bf', 4)), 'asupt', 'Asst. Supt. W. Knight'),
+  ('supt@example.com', crypt('supt-pass-1', gen_salt('bf', 4)), 'supt', 'Supt. A. Wildman')`);
 const { default: app } = await import("../api.mjs");
 
 // The API on its own port (a different origin from the site, as live).
@@ -377,6 +384,213 @@ try {
   if (!(await locked(false))) throw new Error("UI: page still locked after the sheet closed");
   if ((await q("select count(*)::int n from members where emp_no = 'JFB09117'"))[0].n !== 0) throw new Error("UI delete: member still stored");
   console.log("✓ UI: deleting a member slides the sheet away, then takes them off the list");
+
+  /* ------------------------------------------------ the other staff */
+  await pgx.goto(`http://localhost:${SITE}/`); await pgx.waitForSelector("#emp");
+  const staff = await pgx.evaluate(async (cy) => {
+    const { api } = await import("/data.js");
+    const L = await import("/logic.js");
+    const out = [];
+    const ok = (cond, msg) => { if (!cond) throw new Error("FAILED: " + msg); out.push("✓ " + msg); };
+    const fails = async (p, re, msg) => { try { await p; } catch (e) { ok(re.test(e.message), `${msg} (“${e.message}”)`); return; } throw new Error("FAILED (no error): " + msg); };
+    const leave = (start, end, days, note = "") => ({ kind: L.GRANT_KIND, start_date: `${cy}-${start}`, end_date: `${cy}-${end}`, days, note });
+
+    // Two more members for this part, with some sick leave.
+    await api.signIn("officer@example.com", "secret123");
+    ok((await api.whoAmI()).role === "officer", "the leave officer's account says so");
+    await api.importMembers([
+      { emp_no: "JFB21056", full_name: "Tashana Williams", rank: "F/Fr.", station: "Buff Bay", active: true,
+        entitlements: [{ year: cy, sick_days: 10, dept_days: 18 }],
+        entries: [{ kind: "sick", start_date: `${cy}-02-02`, end_date: `${cy}-02-05`, days: 4, certified: true, note: "Flu" },
+          { kind: "sick", start_date: `${cy}-06-10`, end_date: `${cy}-06-10`, days: 1, certified: false, note: "" }] },
+      { emp_no: "JFB05102", full_name: "Shanique Reid", rank: "Sgt.", station: "Port Antonio", active: true,
+        entitlements: [{ year: cy, sick_days: 12, dept_days: 26 }],
+        entries: [{ kind: "departmental", start_date: `${cy}-04-06`, end_date: `${cy}-04-11`, days: 6, certified: false, note: "Approved by the Supt." }] },
+    ]);
+    await api.signOut();
+
+    // An Assistant Superintendent: departmental leave only, and only as a grant.
+    await api.signIn("asp@example.com", "asp-pass-1");
+    const me = await api.whoAmI();
+    ok(me.role === "asupt" && me.name === "Asst. Supt. E. Brown", "an Assistant Superintendent signs in as one, with their name");
+    ok((await api.getUser()).role === "asupt" && (await api.isAdmin()) === false, "the app knows, and doesn't treat them as the leave officer");
+    await fails(api.listMembers(), /can't do that/, "can't open the leave officer's list");
+    await fails(api.saveEntry("JFB14027", leave("11-02", "11-02", 1)), /can't do that/, "can't put leave straight on a record");
+    await fails(api.overviewMembers(), /can't do that/, "can't open the Superintendent's overview");
+    await fails(api.listGrants(), /can't do that/, "can't approve grants");
+    const gm = await api.grantMembers();
+    ok(gm.map((m) => m.emp_no).sort().join() === "JFB05102,JFB14027,JFB21056", "sees active members only");
+    ok(gm.find((m) => m.emp_no === "JFB21056").entries.length === 0 && gm.every((m) => m.entries.every((e) => e.kind === "departmental" && !e.note)),
+      "departmental leave only: no sick leave, no notes");
+    ok(L.grantBalance(gm.find((m) => m.emp_no === "JFB05102"), [], cy).left === 20, "with what's left (Sgt.: 26 less 6)");
+    const g1 = await api.sendGrant("JFB21056", leave("12-21", "12-22", 2, " Family matter. "));
+    const g2 = await api.sendGrant("JFB14027", leave("12-28", "12-30", 3));
+    await fails(api.sendGrant("JFB18007", leave("12-28", "12-30", 3)), /isn't on the list/, "not for an inactive member");
+    await fails(api.sendGrant("JFB14027", leave("12-30", "12-28", 3)), /before|after/, "dates the wrong way round are refused");
+    let mine = await api.myGrants();
+    ok(mine.length === 2 && mine.every((g) => g.status === "pending" && g.granted_name === "Asst. Supt. E. Brown"), "grants wait for the leave officer");
+    ok((await api.grantMembers()).find((m) => m.emp_no === "JFB21056").pending[0]?.days === 2, "a waiting grant shows against the member");
+    await api.withdrawGrant(g2);
+    ok((await api.myGrants()).find((g) => g.id === g2).status === "withdrawn", "withdraw one while it waits");
+    await fails(api.withdrawGrant(g2), /already been withdrawn/, "and not twice");
+    const g3 = await api.sendGrant("JFB14027", leave("12-28", "12-30", 3));
+    await api.signOut();
+
+    await api.signIn("asp2@example.com", "asp-pass-2");
+    ok((await api.myGrants()).length === 0, "each Assistant Superintendent sees only their own grants");
+    await fails(api.withdrawGrant(g1), /no longer exists/, "and can't withdraw another's");
+    await api.signOut();
+
+    // The leave officer decides.
+    await api.signIn("officer@example.com", "secret123");
+    const waiting = await api.listGrants();
+    ok(waiting.map((g) => g.id).join() === `${g1},${g3}` && waiting[0].granted_name === "Asst. Supt. E. Brown" && waiting[0].note === "Family matter.",
+      "the leave officer sees what's waiting, oldest first, who granted it and their note");
+    await api.approveGrant(g1);
+    const put = (await api.getMember("JFB21056")).entries.find((e) => e.kind === "departmental");
+    ok(put?.days === 2 && put.start_date === `${cy}-12-21` && put.note === "Granted by Asst. Supt. E. Brown.", "approving puts it on the record, saying who granted it");
+    await fails(api.approveGrant(g1), /already been approved/, "not twice");
+    await fails(api.rejectGrant(g3, "  "), /Say why/, "turning one down needs a reason");
+    await api.rejectGrant(g3, "Short-staffed that week.");
+    ok((await api.getMember("JFB14027")).entries.every((e) => e.start_date !== `${cy}-12-28`), "and nothing goes on the record");
+    ok((await api.listGrants()).length === 0, "nothing left waiting");
+    const decided = await api.listGrants({ status: "decided" });
+    ok(decided.map((g) => g.status).join() === "rejected,approved,withdrawn" && decided[0].reason === "Short-staffed that week.", "decided ones, newest first, with the reason");
+    const log = (await api.getLog()).entries.slice(0, 5).map((e) => `${e.officer}: ${e.summary}`);
+    ok(/^officer@example\.com: Didn't approve departmental leave, .*granted by Asst\. Supt\. E\. Brown: .Short-staffed that week\../.test(log[0]) && log.some((x) => x.startsWith("asp@example.com: ")), "the change log has each step, and who took it");
+    await api.signOut();
+
+    await api.signIn("asp@example.com", "asp-pass-1");
+    mine = await api.myGrants();
+    ok(mine.find((g) => g.id === g1).status === "approved" && mine.find((g) => g.id === g3).reason === "Short-staffed that week.",
+      "the Assistant Superintendent sees what was approved, and why one wasn't");
+    await api.signOut();
+
+    // The Superintendent: everything, changes nothing.
+    await api.signIn("supt@example.com", "supt-pass-1");
+    ok((await api.whoAmI()).role === "supt" && (await api.isAdmin()) === false, "the Superintendent signs in as one");
+    const all = await api.overviewMembers();
+    ok(all.length === 4 && all.find((m) => m.emp_no === "JFB21056").entries.some((e) => e.note === "Flu"), "sees every member, sick leave and notes too");
+    const top = L.sortStats(L.leaveStats(all.filter((m) => m.active), cy), "sick", -1)[0];
+    ok(top.m.full_name === "Tashana Williams" && top.sick.taken === 5 && top.sick.spells === 2 && top.total === 7, "and who's taken the most");
+    ok((await api.getLog()).entries.length > 20 && (await api.listGrants({ status: "decided" })).length === 3, "reads the change log and the grants");
+    await fails(api.saveEntry("JFB14027", leave("11-02", "11-02", 1)), /can't do that/, "can't change a record");
+    await fails(api.listMembers(), /can't do that/, "or open the leave officer's side");
+    await fails(api.grantMembers(), /can't do that/, "or grant leave");
+
+    // Anyone can change their own password; it signs out every other device.
+    await fails(api.changePassword("wrong", "lime-harbour-kettle"), /current password isn't right/, "change password: the current one must be right");
+    await fails(api.changePassword("supt-pass-1", "short"), /10 characters/, "the new one at least 10 characters");
+    const before = localStorage.getItem("lt:officer");
+    await api.changePassword("supt-pass-1", "lime-harbour-kettle");
+    const after = localStorage.getItem("lt:officer");
+    ok((await api.whoAmI()).role === "supt", "this device stays signed in");
+    localStorage.setItem("lt:officer", before);
+    await fails(api.whoAmI(), /Sign in again/, "a sign-in from before the change is refused");
+    localStorage.setItem("lt:officer", after);
+    await api.signOut();
+    await fails(api.signIn("supt@example.com", "supt-pass-1"), /Wrong email or password/, "the old password no longer works");
+    return out;
+  }, cy);
+  console.log(staff.join("\n"));
+
+  // UI: an Assistant Superintendent grants leave, on a phone.
+  const phone = await (await b.newContext({ ...devices["iPhone 13"], deviceScaleFactor: 1, colorScheme: "dark" })).newPage();
+  phone.on("pageerror", (e) => errs.push(String(e)));
+  await phone.route(/fonts\.(googleapis|gstatic)/, (r) => r.abort());
+  const signIn = async (p, email, pw) => {
+    await p.goto(`http://localhost:${SITE}/#admin`);
+    await p.fill("input[type=email]", email); await p.fill("input[type=password]", pw);
+    await p.click("button[type=submit]");
+  };
+  await signIn(phone, "asp@example.com", "asp-pass-1");
+  await phone.locator(".lt-member", { hasText: "Shanique Reid" }).waitFor();
+  if (!(await phone.getByText("Signed in as Asst. Supt. E. Brown").count())) throw new Error("UI grants: doesn't say who's signed in");
+  if (await phone.getByRole("button", { name: /Add member|Rank allowances|Import/ }).count()) throw new Error("UI grants: the leave officer's buttons are showing");
+  await phone.locator(".lt-grant-reason", { hasText: "Short-staffed that week." }).waitFor();
+  await phone.locator(".lt-member", { hasText: "Shanique Reid" }).click();
+  const gs = phone.locator(".lt-modal.is-sheet"); await gs.waitFor();
+  if ((await gs.locator(".lt-balance-big").textContent()).trim() !== "20") throw new Error("UI grant sheet balance: " + (await gs.locator(".lt-balance-big").textContent()));
+  await gs.getByLabel("First day").fill(`${cy}-11-16`);
+  await gs.getByLabel("Last day").fill(`${cy}-11-18`);
+  if ((await gs.getByLabel("Days counted").inputValue()) !== "3") throw new Error("UI grant sheet: days not worked out from the dates");
+  await gs.getByLabel(/Note for the leave officer/).fill("Course in Kingston.");
+  await phone.waitForTimeout(500);
+  if (out) await phone.screenshot({ path: `${out}/E7-grant.png` });
+  await gs.getByRole("button", { name: "Send to the leave officer" }).click();
+  await gs.waitFor({ state: "detached" });
+  await phone.locator(".lt-grant", { hasText: "Shanique Reid" }).getByText("Waiting").waitFor();
+  const [gr] = await q("select status, days::float, granted_email, note from leave_requests where emp_no = 'JFB05102'");
+  if (gr?.status !== "pending" || gr.days !== 3 || gr.granted_email !== "asp@example.com" || gr.note !== "Course in Kingston.") throw new Error("UI grant stored: " + JSON.stringify(gr));
+  if (out) { await phone.waitForTimeout(600); await phone.screenshot({ path: `${out}/E7b-grants.png` }); }
+  console.log("✓ UI: an Assistant Superintendent grants departmental leave; it waits for the leave officer");
+
+  // UI: the leave officer approves it.
+  await signIn(pg2, "officer@example.com", "secret123");
+  const ab = pg2.locator(".lt-approvals"); await ab.waitFor();
+  const abText = (await ab.textContent()).replace(/\s+/g, " ");
+  if (!abText.includes("1 grant of leave to approve") || !abText.includes("From Asst. Supt. E. Brown")) throw new Error("UI approvals button: " + abText);
+  await ab.click();
+  const ad = pg2.locator("[aria-modal=true]");
+  const card = ad.locator(".lt-grant", { hasText: "Shanique Reid" }); await card.waitFor();
+  const cardText = (await card.textContent()).replace(/\s+/g, " ");
+  if (!cardText.includes("Course in Kingston.") || !cardText.includes(`${cy}: 20 of 26 days left; 17 after this.`)) throw new Error("UI approval card: " + cardText);
+  if (out) { await pg2.waitForTimeout(500); await pg2.screenshot({ path: `${out}/E8-approve.png` }); }
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await ad.getByText("Nothing waiting.").waitFor();
+  const [ent] = await q("select days::float, note from entries where emp_no = 'JFB05102' and start_date = $1", [`${cy}-11-16`]);
+  if (ent?.days !== 3 || ent.note !== "Granted by Asst. Supt. E. Brown.") throw new Error("UI approve stored: " + JSON.stringify(ent));
+  await ad.getByRole("radio", { name: "Decided" }).click();
+  await ad.locator(".lt-grant", { hasText: "Shanique Reid" }).getByText("Approved", { exact: true }).waitFor();
+  await ad.getByRole("button", { name: "Close" }).first().click(); await ad.waitFor({ state: "detached" });
+  await ab.waitFor({ state: "detached" });
+  console.log("✓ UI: the leave officer approves it from Approvals, and it's on the member's record");
+
+  // UI: the Superintendent's overview, on a computer: sorts any way, changes nothing.
+  await signIn(desk, "supt@example.com", "lime-harbour-kettle");
+  await desk.locator(".lt-orow").first().waitFor(); await desk.waitForTimeout(700);
+  const ov = () => desk.$$eval(".lt-orow .lt-member-name", (els) => els.map((e) => e.textContent).join());
+  if ((await ov()) !== "Shanique Reid,Tashana Williams,Kerry-Ann Brown") throw new Error("UI overview, most days first: " + (await ov()));
+  await desk.getByRole("button", { name: "Sort by sick days" }).click();
+  if (!(await ov()).startsWith("Tashana Williams,")) throw new Error("UI overview by sick days: " + (await ov()));
+  await desk.getByRole("button", { name: "Sort by sick days" }).click();
+  if (!(await ov()).endsWith(",Tashana Williams")) throw new Error("UI overview by sick days, reversed: " + (await ov()));
+  await desk.getByRole("button", { name: "Sort by member" }).click();
+  if ((await ov()) !== "Kerry-Ann Brown,Shanique Reid,Tashana Williams") throw new Error("UI overview A–Z: " + (await ov()));
+  const st = desk.getByRole("table", { name: "Leave by station" });
+  const stText = (await st.textContent()).replace(/\s+/g, " ");
+  if (!/Buff Bay\s?1 member/.test(stText) || !/Port Antonio\s?2 members/.test(stText)) throw new Error("UI overview by station: " + stText);
+  if (await desk.getByRole("button", { name: /Add member|Delete|Save|Approve|Rank allowances/ }).count()) throw new Error("UI overview: something that changes data is showing");
+  if (out) await desk.screenshot({ path: `${out}/E9-overview.png` });
+  const [sheetFile] = await Promise.all([desk.waitForEvent("download"), desk.getByRole("button", { name: "Download as a spreadsheet" }).click()]);
+  const ovCsv = fs.readFileSync(await sheetFile.path(), "utf8").trim().split("\r\n");
+  if (sheetFile.suggestedFilename() !== `leave-overview-${cy}.csv` || ovCsv.length !== 4 || !ovCsv[0].startsWith("roll_no,emp_no,full_name") || !ovCsv[3].includes("JFB21056,Tashana Williams,F/Fr.,Buff Bay,5,2,10,5,2,1,18,16,7"))
+    throw new Error("UI overview download: " + sheetFile.suggestedFilename() + "\n" + ovCsv.join("\n"));
+  await desk.locator(".lt-orow", { hasText: "Tashana Williams" }).click();
+  const vs = desk.locator(".lt-modal.is-sheet"); await vs.waitFor(); await desk.waitForTimeout(600);
+  const vsText = (await vs.textContent()).replace(/\s+/g, " ");
+  if (!vsText.includes("Sick leave") || !vsText.includes("Granted by Asst. Supt. E. Brown.")) throw new Error("UI overview member: " + vsText.slice(0, 400));
+  if (await vs.getByRole("button", { name: /Add|Edit|Delete|Save/ }).count()) throw new Error("UI overview member: can change things");
+  if (out) await desk.screenshot({ path: `${out}/E9b-overview-member.png` });
+  await desk.keyboard.press("Escape"); await vs.waitFor({ state: "detached" });
+  console.log("✓ UI: the Superintendent sorts everyone's leave any way, by station, downloads it, and can't change a thing");
+
+  // UI: change password, from the head of any staff screen.
+  await desk.getByRole("button", { name: "Change password" }).click();
+  const pw = desk.locator("[aria-modal=true]");
+  await pw.getByLabel("Current password").fill("lime-harbour-kettle");
+  await pw.getByLabel("New password").first().fill("short");
+  await pw.getByLabel("New password again").fill("short");
+  await pw.getByRole("button", { name: "Change password" }).click();
+  await pw.getByRole("alert").getByText("Use at least 10 characters.").waitFor();
+  await pw.getByLabel("New password").first().fill("blue-mountain-coffee");
+  await pw.getByLabel("New password again").fill("blue-mountain-coffee");
+  await pw.getByRole("button", { name: "Change password" }).click();
+  await pw.waitFor({ state: "detached" });
+  const [{ ok: pwOk }] = await q("select pass_hash = crypt('blue-mountain-coffee', pass_hash) as ok from officers where email = 'supt@example.com'");
+  if (!pwOk) throw new Error("UI change password: not saved");
+  await desk.reload(); await desk.locator(".lt-orow").first().waitFor();
+  console.log("✓ UI: change password checks the new one, saves it, and stays signed in");
   if (errs.length) throw new Error("page errors: " + JSON.stringify(errs));
   console.log("✓ App against the API: all checks passed");
 } finally {

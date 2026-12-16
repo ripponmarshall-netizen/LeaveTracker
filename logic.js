@@ -610,4 +610,146 @@ export const logText = {
     );
     return parts.length ? `Rank allowances: ${parts.join("; ")}` : "";
   },
+  /* Leave granted by an Assistant Superintendent, and what became of it. */
+  grantSent(e) {
+    return `Granted ${lower1(leaveText(e))}, for the leave officer to approve`;
+  },
+  grantWithdrawn(e) {
+    return `Withdrew the grant of ${lower1(leaveText(e))}`;
+  },
+  grantApproved(e, by) {
+    return `Approved ${lower1(leaveText(e))}, granted by ${by}`;
+  },
+  grantRejected(e, by, reason) {
+    return `Didn't approve ${lower1(leaveText(e))}, granted by ${by}: ${quoted(reason)}`;
+  },
 };
+
+/* ----- who signs in -----
+   The leave officer keeps the records. Assistant Superintendents grant
+   departmental leave, which waits for the leave officer to approve it
+   before it goes on a member's record. The Superintendent sees everything
+   and changes nothing. Ids are what the database's officers.role holds. */
+export const ROLES = {
+  officer: { label: "Leave officer" },
+  asupt: { label: "Assistant Superintendent" },
+  supt: { label: "Superintendent" },
+};
+export const ROLE_KEYS = Object.keys(ROLES);
+/* Only departmental leave is granted this way. */
+export const GRANT_KIND = "departmental";
+export const GRANT_STATUS = {
+  pending: { label: "Waiting", cls: "is-pending" },
+  approved: { label: "Approved", cls: "is-approved" },
+  rejected: { label: "Not approved", cls: "is-rejected" },
+  withdrawn: { label: "Withdrawn", cls: "is-withdrawn" },
+};
+/* A new password: long enough to resist guessing, and within what bcrypt
+   reads (it ignores anything past 72 bytes). Returns an error or "". */
+export const PASSWORD_MIN = 10;
+export function checkPassword(next, email = "") {
+  const p = String(next ?? "");
+  if (p.length < PASSWORD_MIN) return `Use at least ${PASSWORD_MIN} characters.`;
+  if (new TextEncoder().encode(p).length > 72) return "Use 72 characters or fewer.";
+  if (email && p.trim().toLowerCase() === String(email).trim().toLowerCase()) return "Don't use your email as your password.";
+  return "";
+}
+
+/* Departmental leave for one member in `year`, for granting: allowed,
+   taken, waiting (granted, not yet approved) and left after both. `pending`
+   is the member's grants still waiting. `left` is null with no allowance. */
+export function grantBalance(member, pending, year) {
+  const s = summarise(member, year)[GRANT_KIND];
+  const waiting = roundHalf((pending || []).filter((p) => yearOf(p.start_date) === +year).reduce((n, p) => n + (Number(p.days) || 0), 0));
+  const left = s.allowed == null ? null : roundHalf(s.allowed - s.taken - waiting);
+  return { allowed: s.allowed, taken: s.taken, waiting, left, over: left != null && left < 0 };
+}
+
+/* ----- the Superintendent's overview -----
+   One row per member: days and spells of each kind of leave in `year`, and
+   the total. Sorted and grouped below. */
+export function leaveStats(members, year) {
+  return (members || []).map((m) => {
+    const s = summarise(m, year);
+    const row = { m, total: 0, spells: 0 };
+    for (const k of KIND_KEYS) {
+      const b = s[k];
+      row[k] = { taken: b.taken, spells: b.count, allowed: b.allowed, left: b.left, over: b.over };
+      row.total += b.taken;
+      row.spells += b.count;
+    }
+    row.total = roundHalf(row.total);
+    return row;
+  });
+}
+/* What the overview can be sorted by. `dir` is the order it starts in:
+   most first for days, A–Z for words. */
+export const STAT_SORTS = [
+  { key: "total", label: "Total days", dir: -1 },
+  ...KIND_KEYS.flatMap((k) => [
+    { key: k, label: `${KINDS[k].short} days`, dir: -1 },
+    { key: `${k}-spells`, label: `${KINDS[k].short} spells`, dir: -1 },
+    { key: `${k}-left`, label: `${KINDS[k].short} days left`, dir: 1 },
+  ]),
+  { key: "name", label: "Name", dir: 1 },
+  { key: "rank", label: "Rank", dir: 1 },
+  { key: "station", label: "Station", dir: 1 },
+  { key: "roll", label: "Nominal roll", dir: 1 },
+];
+/* Rows from leaveStats in a chosen order; blanks last either way, ties A–Z
+   by name. Ranks go in the order of RANKS, as in the officer's list. */
+export function sortStats(rows, key = "total", dir = -1) {
+  const byName = (a, b) => String(a.m.full_name).localeCompare(String(b.m.full_name));
+  const [kind, part] = String(key).split("-");
+  const val = (r) => {
+    if (key === "total") return r.total;
+    if (KINDS[kind]) return part === "spells" ? r[kind].spells : part === "left" ? r[kind].left : r[kind].taken;
+    if (key === "name") return String(r.m.full_name);
+    if (key === "roll") return rollOrNull(r.m.roll_order);
+    if (key === "rank") {
+      const x = findRank(r.m.rank);
+      return x ? RANKS.indexOf(x) : null;
+    }
+    if (key === "station") return String(r.m.station || "").trim().toLowerCase() || null;
+    return null;
+  };
+  return (rows || [])
+    .map((r) => ({ r, v: val(r) }))
+    .sort((a, b) => {
+      if (a.v == null || b.v == null) return a.v == null && b.v == null ? byName(a.r, b.r) : a.v == null ? 1 : -1;
+      const c = typeof a.v === "string" ? a.v.localeCompare(b.v) : a.v - b.v;
+      return c ? dir * c : byName(a.r, b.r);
+    })
+    .map((x) => x.r);
+}
+/* Totals by station or by rank, most days first. */
+export function groupStats(rows, by = "station") {
+  const groups = new Map();
+  for (const r of rows || []) {
+    const rank = findRank(r.m.rank);
+    const label = by === "rank" ? rank?.abbr || rankLabel(r.m.rank) || "No rank" : String(r.m.station || "").trim() || "No station";
+    const g = groups.get(label) || { label, order: by === "rank" ? (rank ? RANKS.indexOf(rank) : 99) : 0, members: 0, total: 0, spells: 0, ...Object.fromEntries(KIND_KEYS.map((k) => [k, 0])) };
+    g.members++;
+    g.total += r.total;
+    g.spells += r.spells;
+    for (const k of KIND_KEYS) g[k] += r[k].taken;
+    groups.set(label, g);
+  }
+  return [...groups.values()]
+    .map((g) => ({ ...g, total: roundHalf(g.total), perMember: roundHalf(g.total / g.members) }))
+    .sort((a, b) => b.total - a.total || a.order - b.order || a.label.localeCompare(b.label));
+}
+/* The overview as a spreadsheet, in the order shown. */
+export function statsCsv(rows, year) {
+  const head = ["roll_no", "emp_no", "full_name", "rank", "station"];
+  for (const k of KIND_KEYS) head.push(`${k}_days_${year}`, `${k}_spells`, `${k}_allowed`, `${k}_left`);
+  head.push(`total_days_${year}`);
+  const out = [head];
+  for (const r of rows || []) {
+    const line = [r.m.roll_order ?? "", r.m.emp_no, r.m.full_name, rankLabel(r.m.rank), r.m.station || ""];
+    for (const k of KIND_KEYS) line.push(r[k].taken, r[k].spells, r[k].allowed ?? "", r[k].left ?? "");
+    line.push(r.total);
+    out.push(line);
+  }
+  return out.map((l) => l.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
