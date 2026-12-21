@@ -53,7 +53,7 @@ await t("CORS and the front door", async () => {
   assert.equal(pre.headers.get("access-control-allow-origin"), "*");
   const front = (await call("GET", "/")).body;
   assert.equal(front.ok, true);
-  assert.equal(front.version, "2.11");
+  assert.equal(front.version, "3.0");
   assert.equal((await admin.query("select to_regclass('remarks') is not null as ok")).rows[0].ok, true, "remarks added too");
   assert.equal((await admin.query("select count(*)::int n from information_schema.columns where table_name = 'remarks' and column_name = 'restored_at'")).rows[0].n, 1);
   // Nothing but the API reaches the tables: the Data API's roles lose them, and those added since.
@@ -623,6 +623,22 @@ await t("backup: remarks go with each member, and a restore puts them back, mark
     "officer@example.com: Restored from a backup, a remark by officer@example.com: “Spoke to her about the pattern.”",
   ]) assert.ok(log.includes(want), `${want}\n${log.join("\n")}`);
   assert.ok(log.some((x) => / by import, with \d+ allowances?, \d+ leave entr(y|ies) and 6 remarks$/.test(x)), log.join("\n"));
+});
+
+await t("a grant whose leave was deleted can still be remarked on", async () => {
+  const { id } = (await call("POST", "/asupt/requests", { emp_no: "JFB14027", start_date: "2026-11-02", end_date: "2026-11-03", days: 2 }, aspToken)).body;
+  const { entry_id } = (await call("POST", `/officer/requests/${id}/approve`, {})).body;
+  assert.equal((await call("DELETE", `/officer/members/JFB14027/entries/${entry_id}`)).status, 200);
+  const r = await call("POST", "/asupt/remarks", { emp_no: "JFB14027", request_id: id, body: "Leave cancelled." }, aspToken);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.remark.request_id, r.body.remark.entry_id], [id, null]);
+});
+
+await t("a restore says why when leave is already on another member's record", async () => {
+  const m = (await call("GET", "/officer/members/JFB14027")).body.member;
+  const r = await call("POST", "/officer/import", { members: [{ ...m, emp_no: "JFB14098", remarks: [] }] });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /^Nobody added: leave for JFB14098 is already on another member's record/);
 });
 
 await t("anyone signed in can change their own password, and is signed out everywhere else", async () => {

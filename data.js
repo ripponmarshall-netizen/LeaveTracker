@@ -148,16 +148,25 @@ const fullRecord = (m) => ({
 const TOKEN_KEY = "lt:officer";
 const TIMEOUT_MS = 30_000;
 const listeners = new Set();
+// Kept here too, for a browser that blocks storage: signed in until the
+// page closes, instead of not at all.
+let held = null;
 function readToken() {
+  let t = held;
   try {
-    const t = JSON.parse(localStorage.getItem(TOKEN_KEY));
+    t = JSON.parse(localStorage.getItem(TOKEN_KEY));
+  } catch {}
+  try {
     if (t?.token && t.exp * 1000 > Date.now() + 30_000) return t;
   } catch {}
   return null;
 }
 function setToken(t) {
-  if (t) localStorage.setItem(TOKEN_KEY, JSON.stringify(t));
-  else localStorage.removeItem(TOKEN_KEY);
+  held = t;
+  try {
+    if (t) localStorage.setItem(TOKEN_KEY, JSON.stringify(t));
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {}
   const user = whoFrom(t);
   listeners.forEach((fn) => fn(user));
 }
@@ -219,7 +228,12 @@ const neonBackend = {
   async whoAmI() {
     const me = await call("GET", "/auth/me");
     const t = readToken();
-    if (t && (t.role !== me.role || t.name !== me.name)) localStorage.setItem(TOKEN_KEY, JSON.stringify({ ...t, role: me.role, name: me.name }));
+    if (t && (t.role !== me.role || t.name !== me.name)) {
+      held = { ...t, role: me.role, name: me.name };
+      try {
+        localStorage.setItem(TOKEN_KEY, JSON.stringify(held));
+      } catch {}
+    }
     return me;
   },
   async isAdmin() {
@@ -284,10 +298,10 @@ const neonBackend = {
   /* The change log, newest first: { entries, more }. `member` (a number)
      for one member's history; `before` (an entry id) for the next page. */
   async getLog({ member, before } = {}) {
-    const q = new URLSearchParams();
+    const q = new URLSearchParams(); // (its .size is missing before iOS 17)
     if (member) q.set("member", member);
     if (before) q.set("before", before);
-    return call("GET", `${readBase()}/log${q.size ? `?${q}` : ""}`);
+    return call("GET", `${readBase()}/log${String(q) && `?${q}`}`);
   },
 
   /* ----- granted leave ----- */
@@ -811,9 +825,9 @@ const demoBackend = {
     if (request_id != null) {
       const g = loadGrants().find((x) => x.id === +request_id && x.emp_no === m.emp_no);
       if (!g || (u.role === "asupt" && g.granted_email !== u.email)) throw new AppError("That grant no longer exists. Reload.");
-      entry_id = g.entry_id || null;
-      on = (entry_id && m.entries.find((e) => e.id === entry_id)) || g;
+      on = (g.entry_id && m.entries.find((e) => e.id === g.entry_id)) || g;
       grant = on === g;
+      entry_id = grant ? null : g.entry_id; // the leave may have been deleted since
     } else if (entry_id) {
       on = m.entries.find((e) => e.id === entry_id);
       if (!on) throw new AppError("That leave no longer exists. Reload.");

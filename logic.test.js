@@ -1,5 +1,6 @@
 /* Run with: node logic.test.js */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as L from "./logic.js";
 
 let n = 0;
@@ -312,6 +313,30 @@ t("checking a leave entry", () => {
   assert.match(L.checkEntry({ ...ok, end_date: "2026-03-05", days: 10 }), /cover 1 day, so no more than 1/);
   // ...but leave already saved that way can still be restored from a backup.
   assert.equal(L.checkEntry({ ...ok, days: 4 }, { span: false }), "");
+  // A two-digit year typed on a computer is the year 26, which nobody would ever find again.
+  assert.match(L.checkEntry({ ...ok, start_date: "0026-03-05", end_date: "0026-03-05", days: 1 }), /four digits/);
+  assert.match(L.checkEntry({ ...ok, start_date: "0026-03-05", days: 1 }), /four digits/);
+});
+
+t("the year as a planner", () => {
+  const e = (id, start_date, end_date) => ({ id, kind: "sick", start_date, end_date, days: 1 });
+  const ms = L.plannerMonths([e("a", "2026-02-27", "2026-03-02"), e("b", "2025-12-30", "2026-01-02"), e("c", "2026-12-31", "2027-01-04"), e("d", "2025-06-01", "2025-06-02"), e("bad", "", "2026-01-01")], 2026);
+  assert.equal(ms.length, 12);
+  assert.deepEqual(ms.map((m) => m.days), [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]);
+  assert.equal(L.plannerMonths([], 2028)[1].days, 29, "a leap year");
+  assert.equal(ms[0].weekday, 4, "1 January 2026 is a Thursday");
+  const at = (i) => ms[i].spells.map((s) => [s.e.id, s.from, s.to]);
+  assert.deepEqual([at(0), at(1), at(2), at(5), at(11)], [[["b", 1, 2]], [["a", 27, 28]], [["a", 1, 2]], [], [["c", 31, 31]]]);
+  assert.equal(L.fmtToday(new Date("2026-12-22T03:00:00Z")), "Monday 21 December", "still the 21st in Jamaica");
+});
+
+t("every file the site loads carries this version, so a browser never mixes two", () => {
+  const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
+  const version = /const VERSION = "([\d.]+)"/.exec(read("./app.js"))[1];
+  assert.equal(/const VERSION = "([\d.]+)"/.exec(read("./neon/api.mjs"))[1], version, "the API's version");
+  const page = read("./index.html"), found = [...page.matchAll(/([\w.]+)\?v=([\d.]+)/g)];
+  assert.deepEqual([...new Set(found.map((m) => m[1]))].sort(), ["app.js", "data.js", "logic.js", "styles.css", "ui.js"]);
+  for (const [, f, v] of found) assert.equal(v, version, `index.html: ${f}`);
 });
 
 t("overlapping leave", () => {
@@ -460,6 +485,13 @@ t("backup: remarks go in with each member and come back with them", () => {
   for (const bad of [{ ...ok, body: " " }, { ...ok, body: "x".repeat(1001) }, { ...ok, body: 5 }, { ...ok, entry_id: "e2" }, { ...ok, author_email: "" },
     { ...ok, author_role: "member" }, { ...ok, created_at: "soon" }, { ...ok, created_at: 5 }, null, "text"])
     assert.equal(L.remarkFromBackup(bad, ids), null, JSON.stringify(bad));
+  // Someone given a new number since the backup is already here, leave and all.
+  const moved = L.membersFromBackup(text, ["JFB21056", "JFB14099"], [{ emp_no: "JFB14099", entries: [{ id: "e1" }] }]);
+  assert.deepEqual(moved.add, []);
+  assert.match(moved.problems[0], /^Member 1 \(JFB14027\): already here as JFB14099 \(their number changed\)/);
+  // Broken leave or allowances are listed as problems, not a crash.
+  for (const broken of [{ entries: [null] }, { entitlements: [null] }])
+    assert.equal(L.membersFromBackup(JSON.stringify({ members: [{ emp_no: "JFB14027", full_name: "K", ...broken }] })).problems.length, 1);
   // A bad remark holds back that member, as bad leave does.
   const bad = L.membersFromBackup(JSON.stringify({ members: [{ ...b.members[0], remarks: [{ ...ok, entry_id: "gone" }] }] }));
   assert.deepEqual(bad.add, []);
@@ -611,6 +643,9 @@ t("the Superintendent's overview: who's taking the most, sorted and grouped", ()
   const st = L.groupStats(rows, "station");
   assert.deepEqual(st.map((g) => [g.label, g.members, g.sick, g.departmental, g.total, g.perMember]),
     [["Port Antonio", 2, 4, 30, 34, 17], ["Buff Bay", 1, 9, 0, 9, 9], ["No station", 1, 0, 0, 0, 0]]);
+  // An average keeps its tenths: 4 days between 20 people isn't 0.
+  const twenty = L.leaveStats(Array.from({ length: 20 }, (_, i) => ({ full_name: `M${i}`, station: "Buff Bay", entries: i ? [] : [lv("sick", "2026-03-02", "2026-03-05", 4)] })), 2026);
+  assert.equal(L.groupStats(twenty, "station")[0].perMember, 0.2);
   assert.deepEqual(L.groupStats(rows, "rank").map((g) => [g.label, g.total]), [["F/Fr.", 23], ["Sgt.", 20], ["D/O.", 0]]);
   const csv = L.statsCsv(L.sortStats(rows, "total", -1), 2026).trim().split("\r\n");
   assert.equal(csv[0], "roll_no,emp_no,full_name,rank,station,sick_days_2026,sick_spells,sick_allowed,sick_left,departmental_days_2026,departmental_spells,departmental_allowed,departmental_left,total_days_2026");

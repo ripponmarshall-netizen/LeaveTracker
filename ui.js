@@ -1,7 +1,7 @@
-/* ui.js — shared pieces: cards, segmented control, counting numbers,
-   folds, dialogs and bottom sheets (pull down to close), toasts, confirm.
-   Ported from the Night Shift Calculator's components.jsx (same springs,
-   same feel), on Preact + htm so there's no build step. */
+/* ui.js — shared pieces: sections, segmented control, folds, dialogs and
+   bottom sheets (pull down to close), toasts, confirm and icons. The sheet's
+   pull-down comes from the Night Shift Calculator. Preact + htm, so there's
+   no build step. */
 import { html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "./vendor/preact-htm.js";
 
 export { html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback };
@@ -19,23 +19,24 @@ export function cx(...parts) {
 export const DRAWER_MQ = "(min-width: 900px)";
 const isDrawer = () => typeof window !== "undefined" && window.matchMedia && matchMedia(DRAWER_MQ).matches;
 
-export function Card({ class: cls, children, ...rest }) {
-  return html`<section class=${cx("lt-card", cls)} ...${rest}>${children}</section>`;
+/* A part of a page: a ruled section, not a box. */
+export function Section({ class: cls, children, ...rest }) {
+  return html`<section class=${cx("lt-section", cls)} ...${rest}>${children}</section>`;
 }
 
 export function SectionHead({ title, subtitle, right }) {
   return html`<div class="lt-head">
-    <div style="min-width:0">
-      <div class="lt-head-title">${title}</div>
+    <div>
+      <h2 class="lt-head-title">${title}</h2>
       ${subtitle && html`<div class="lt-head-sub">${subtitle}</div>`}
     </div>
     ${right}
   </div>`;
 }
 
-/* SegToggle — an iOS segmented control. The active pill slides between
-   options on a spring, swinging past and settling back. One Tab stop;
-   the arrow keys move between options, as with radio buttons. */
+/* SegToggle — a few options side by side, the chosen one filled in. The fill
+   slides across. One Tab stop; the arrow keys move between options, as with
+   radio buttons. */
 export function SegToggle({ options, value, onChange, small, full, label }) {
   const rootRef = useRef(null);
   const [pill, setPill] = useState(null);
@@ -72,33 +73,6 @@ export function SegToggle({ options, value, onChange, small, full, label }) {
   </div>`;
 }
 
-/* AnimatedNumber — counts to the target like a critically damped spring:
-   fastest at the start, easing onto the value without passing it (an
-   overshoot would flash a wrong number of days). `from` counts up on mount. */
-export function AnimatedNumber({ value, format = String, durationMs = 700, from }) {
-  const [shown, setShown] = useState(from ?? value);
-  const shownRef = useRef(shown);
-  shownRef.current = shown;
-  useEffect(() => {
-    if (prefersReducedMotion() || shownRef.current === value) {
-      setShown(value);
-      return;
-    }
-    const start = performance.now(), a = shownRef.current, b = value;
-    let raf;
-    const tick = (now) => {
-      const t = Math.min(1, (now - start) / durationMs);
-      // x(t) = 1 − (1 + ωt)·e^(−ωt), scaled so it's settled by t = 1.
-      const eased = t >= 1 ? 1 : 1 - (1 + 7 * t) * Math.exp(-7 * t);
-      setShown(a + (b - a) * eased);
-      if (t < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [value]);
-  return html`<span class="mono">${format(shown)}</span>`;
-}
-
 /* Collapse — opens and closes by animating grid rows (no measuring). Closed
    content is inert, so Tab and screen readers skip it. */
 export function Collapse({ open, children }) {
@@ -114,27 +88,16 @@ export function Collapse({ open, children }) {
   </div>`;
 }
 
-/* Ring — how much of an allowance is used, drawn round from the top. */
-export function Ring({ value, size = 30 }) {
-  const r = (size - 4) / 2, c = 2 * Math.PI * r;
-  const [v, setV] = useState(prefersReducedMotion() ? value : 0);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), 60);
-    return () => clearTimeout(t);
-  }, [value]);
-  return html`<svg class="lt-ring" width=${size} height=${size} viewBox="0 0 ${size} ${size}" aria-hidden="true">
-    <circle class="is-track" cx=${size / 2} cy=${size / 2} r=${r} />
-    <circle class="is-value" cx=${size / 2} cy=${size / 2} r=${r}
-      stroke-dasharray=${c} stroke-dashoffset=${c * (1 - Math.max(0, Math.min(1, v)))} />
-  </svg>`;
+/* FoldRow — one row of a list; it folds away when `leaving`. */
+export function FoldRow({ leaving, children }) {
+  return html`<div class=${cx("lt-row", leaving && "is-leaving")}><div>${children}</div></div>`;
 }
 
-/* AnimatedRow — one row of a list: rises in a beat after the row above and
-   folds away when `leaving`. */
-export function AnimatedRow({ index = 0, leaving, children }) {
-  return html`<div class=${cx("lt-row", leaving && "is-leaving")}>
-    <div><div class="lt-row-in" style=${{ animationDelay: `${Math.min(index, 10) * 35 + 60}ms` }}>${children}</div></div>
-  </div>`;
+/* Rows standing in for a list that's still loading. */
+export function SkeletonRows({ label = "Loading" }) {
+  return html`<div role="status" aria-label=${label}>${[62, 48, 56, 44].map(
+    (w) => html`<div key=${w} class="lt-skel"><i style=${{ width: w + "%" }} /><i style=${{ width: w - 18 + "%" }} /></div>`,
+  )}</div>`;
 }
 
 /* ----- toasts ----- */
@@ -377,11 +340,11 @@ export function Modal({ onClose, sheet, label, maxWidth = 520, zIndex = 70, role
 
 export function ModalHead({ title, sub, onClose, children }) {
   return html`<div class="lt-modal-head">
-    <div style="min-width:0;flex:1">
+    <div>
       ${children || html`<div class="lt-modal-title">${title}</div>`}
       ${sub && html`<div class="lt-head-sub">${sub}</div>`}
     </div>
-    <button type="button" class="lt-icon-btn" style="color:var(--ink-dim)" aria-label="Close" onClick=${onClose}><${XIcon} /></button>
+    <button type="button" class="lt-icon-btn is-quiet" aria-label="Close" onClick=${onClose}><${XIcon} /></button>
   </div>`;
 }
 
@@ -407,9 +370,9 @@ export function ConfirmHost() {
   return html`<${Modal} key=${req.id} zIndex=${95} maxWidth=${380} role="alertdialog" label=${title}
       onClose=${() => { req.resolve(answer.current); setReq(null); }}>
     ${(close) => html`
-      <div style="font-size:17px;font-weight:600">${title}</div>
-      ${body && html`<div style="font-size:13.5px;color:var(--ink-dim);line-height:1.5;margin-top:6px">${body}</div>`}
-      <div style="display:flex;gap:8px;margin-top:18px;justify-content:flex-end">
+      <div class="lt-modal-title">${title}</div>
+      ${body && html`<p class="lt-confirm-body">${body}</p>`}
+      <div class="lt-btnrow is-end">
         <button type="button" class="lt-btn" onClick=${() => { answer.current = false; close(); }}>Cancel</button>
         <button type="button" class=${cx("lt-btn", danger ? "is-danger-solid" : "is-primary")}
           onClick=${() => { answer.current = true; close(); }}>${confirmLabel}</button>
@@ -437,43 +400,25 @@ export function Spinner() {
   return html`<span class="lt-spin" aria-hidden="true" />`;
 }
 
-/* ----- icons (SF Symbols-like, stroked so they stay crisp) ----- */
-const svg = (size, body, extra = "") =>
-  html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style=${extra}>${body}</svg>`;
-export const XIcon = ({ size = 13 }) =>
-  html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 2l10 10M12 2L2 12" /></svg>`;
-export const LockIcon = ({ size = 18 }) =>
-  svg(size, html`<rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V7.5a4 4 0 0 1 8 0V11" />`);
-export const SearchIcon = ({ size = 17 }) => svg(size, html`<circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />`);
-export const PlusIcon = ({ size = 17 }) => svg(size, html`<path d="M12 5v14M5 12h14" />`, "stroke-width:2.2");
-const CHEVRONS = { down: "M6 9l6 6 6-6", up: "M6 15l6-6 6 6", left: "M15 6l-6 6 6 6", right: "M9 6l6 6-6 6" };
-export const ChevronIcon = ({ size = 14, dir = "right" }) => svg(size, html`<path d=${CHEVRONS[dir] || CHEVRONS.right} />`, "stroke-width:2.2");
-export const ArrowLeftIcon = ({ size = 17 }) => svg(size, html`<path d="M19 12H5M11 18l-6-6 6-6" />`);
-export const LogoutIcon = ({ size = 17 }) =>
-  svg(size, html`<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 17l-5-5 5-5M5 12h11" />`);
-export const RefreshIcon = ({ size = 17 }) =>
-  svg(size, html`<path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" />`);
-export const CalendarIcon = ({ size = 18 }) =>
-  svg(size, html`<rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" />`);
-/* The app's mark (also the home-screen icon): a calendar with a dot for each
-   kind of leave, in their colours. */
-export const MarkIcon = ({ size = 18 }) =>
-  svg(size, html`<rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" />
-    <circle cx="9" cy="15.25" r="1.85" fill="var(--sick)" stroke="none" /><circle cx="15" cy="15.25" r="1.85" fill="var(--dept)" stroke="none" />`);
-export const EyeIcon = ({ size = 18 }) =>
+/* ----- icons -----
+   Only where an icon does a job: a button too small for words, a sort
+   direction, a search box. Square ends, to go with the squares. */
+const svg = (size, body, width = 1.8) =>
+  html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${width}>${body}</svg>`;
+export const XIcon = ({ size = 18 }) => svg(size, html`<path d="M5 5l14 14M19 5L5 19" />`);
+export const SearchIcon = ({ size = 18 }) => svg(size, html`<circle cx="10.5" cy="10.5" r="6.5" /><path d="M20.5 20.5l-5.3-5.3" />`);
+const CHEVRONS = { down: "M6 9l6 6 6-6", up: "M6 15l6-6 6 6", right: "M9 6l6 6-6 6", both: "M7 9.5l5-5 5 5M7 14.5l5 5 5-5" };
+export const ChevronIcon = ({ size = 14, dir = "right" }) => svg(size, html`<path d=${CHEVRONS[dir] || CHEVRONS.right} />`, 2.2);
+export const RefreshIcon = ({ size = 18 }) => svg(size, html`<path d="M20 11.5a8 8 0 1 0-2.4 5.7" /><path d="M20.5 4.5v7h-7" />`);
+export const EyeIcon = ({ size = 20 }) =>
   svg(size, html`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" />`);
-export const EyeOffIcon = ({ size = 18 }) =>
+export const EyeOffIcon = ({ size = 20 }) =>
   svg(size, html`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /><path d="M4 4l16 16" />`);
-export const RemarkIcon = ({ size = 16 }) =>
-  svg(size, html`<path d="M20 12.5a7.5 7.5 0 0 1-11 6.6L4 20l1.2-4.2A7.5 7.5 0 1 1 20 12.5z" /><path d="M9 11h6M9 14h4" />`);
-export const HistoryIcon = ({ size = 16 }) =>
-  svg(size, html`<path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4.5V9h4.5" /><path d="M12 8v4.2l2.8 1.8" />`);
-export const ClockIcon = ({ size = 18 }) => svg(size, html`<circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" />`);
-export const ShieldIcon = ({ size = 18 }) =>
-  svg(size, html`<path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.3-7.5 9.5-4.3-1.2-7.5-5-7.5-9.5V6z" /><path d="M9 12l2 2 4-4" />`);
-export const CheckIcon = ({ size = 12 }) => svg(size, html`<path d="M5 12.5l4.5 4.5L19 7.5" />`, "stroke-width:2.6");
-export const UploadIcon = ({ size = 16 }) => svg(size, html`<path d="M12 15V4M7 9l5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />`);
-export const DownloadIcon = ({ size = 16 }) => svg(size, html`<path d="M12 4v11M7 10l5 5 5-5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />`);
-export const TrashIcon = ({ size = 16 }) =>
-  svg(size, html`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />`);
+export const CheckIcon = ({ size = 12 }) => svg(size, html`<path d="M4.5 12.5l5 5L20 6.5" />`, 2.8);
+export const TrashIcon = ({ size = 18 }) => svg(size, html`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 14h10l1-14M9 7V3.5h6V7" />`);
+/* The app's mark (also the home-screen icon): a corner of the planner. One
+   square is one day; two days' sick leave and two days' departmental. */
+export const MarkIcon = ({ size = 24 }) => html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 22 22">
+  <g fill="currentColor" opacity=".3"><path d="M0 0h6v6H0zM8 0h6v6H8zM16 0h6v6h-6zM16 8h6v6h-6zM0 16h6v6H0z" /></g>
+  <path fill="var(--sick)" d="M0 8h14v6H0z" /><path fill="var(--dept)" d="M8 16h14v6H8z" />
+</svg>`;
