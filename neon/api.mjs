@@ -30,7 +30,7 @@ import { attachDatabasePool } from "@neon/functions";
 import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText, rollOrNull, isValidRoll, ROLL_MAX, ROLE_KEYS, GRANT_KIND, checkPassword,
   cleanRemark, checkRemark, canRemark, remarkFromBackup } from "../logic.js";
 
-export const VERSION = "2.11";
+export const VERSION = "3.0";
 
 // Dates stay as "2026-03-05", not JS Dates; numeric columns come back as numbers.
 pg.types.setTypeParser(1082, (v) => v);
@@ -253,7 +253,7 @@ async function putAllowance(c, emp, y, a) {
   );
   return before || null;
 }
-async function putEntry(c, emp, id, e) {
+async function putEntry(c, emp, id, e, clash = "That leave entry belongs to someone else.") {
   const { rows: [before] } = await c.query(
     "select kind, start_date, end_date, days, certified, note from entries where id = $1 and emp_no = $2", [id, emp]);
   const r = await c.query(
@@ -263,7 +263,7 @@ async function putEntry(c, emp, id, e) {
      where entries.emp_no = excluded.emp_no`,
     [id, emp, e.kind, e.start_date, e.end_date, e.days, e.certified, e.note],
   );
-  if (!r.rowCount) throw new Problem(409, "That leave entry belongs to someone else.");
+  if (!r.rowCount) throw new Problem(409, clash);
   return before || null;
 }
 
@@ -545,7 +545,7 @@ app.post("/officer/import", async (c) => {
       const saved = new Map(); // the backup's id → { id as saved, the leave }
       for (const e of leave) {
         const id = idOf(e.id), row = entry(e, { span: false });
-        await putEntry(t, emp, id, row);
+        await putEntry(t, emp, id, row, `Nobody added: leave for ${emp} is already on another member's record. Has their number changed?`);
         if (e.id != null && e.id !== "") saved.set(String(e.id), { id, row });
       }
       await logChange(t, who, added, "member.import", logText.memberImported(added, ents.length, leave.length, rms.length));
@@ -786,12 +786,14 @@ async function remarkTarget(t, u, body) {
   if (requestId != null) {
     const { rows: [r] } = await t.query("select * from leave_requests where id = $1 and emp_no = $2", [requestId, emp]);
     if (!r || (u.role === "asupt" && String(r.granted_by) !== String(u.id))) throw new Problem(404, "That grant no longer exists. Reload.");
+    // Approved leave may have been deleted since: the grant still names it,
+    // so the remark goes on the grant alone.
     let on = r, grant = true;
     if (r.entry_id) {
       const { rows: [e] } = await t.query("select kind, start_date, end_date, days, certified from entries where id = $1", [r.entry_id]);
       if (e) [on, grant] = [e, false];
     }
-    return { m, entryId: r.entry_id, requestId, on, grant };
+    return { m, entryId: grant ? null : r.entry_id, requestId, on, grant };
   }
   if (entryId) {
     const { rows: [e] } = await t.query("select kind, start_date, end_date, days, certified from entries where id = $1 and emp_no = $2", [entryId, emp]);

@@ -175,12 +175,37 @@ export function fmtRange(start, end, withYear = false) {
   return `${d(a)} ${m(a)} – ${d(b)} ${m(b)}${tail}`;
 }
 
+/* The year as a wall planner. For each month: its name, how many days it has,
+   the weekday it starts on (0 is Sunday) and the stretches of leave in it,
+   `from` and `to` as days of that month. Leave is shown on the days it was
+   taken, so a spell over New Year shows in both years. */
+export function plannerMonths(entries, year) {
+  const list = (entries || []).filter((e) => daysInclusive(e.start_date, e.end_date) > 0);
+  return MONTHS.map((name, i) => {
+    const days = new Date(Date.UTC(year, i + 1, 0)).getUTCDate();
+    const at = (d) => `${year}-${String(i + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const first = at(1), last = at(days);
+    return {
+      name,
+      days,
+      weekday: new Date(Date.UTC(year, i, 1)).getUTCDay(),
+      spells: list
+        .filter((e) => e.start_date <= last && e.end_date >= first)
+        .map((e) => ({ e, from: e.start_date < first ? 1 : +e.start_date.slice(8), to: e.end_date > last ? days : +e.end_date.slice(8) })),
+    };
+  });
+}
+/* "Monday 21 December", today in Jamaica. */
+export function fmtToday(now = new Date()) {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" }).format(now).replace(",", "");
+}
+
 /* When a record was last updated: "7 Dec 2026 at 2:15 pm", Jamaica time. */
 export function fmtStamp(iso) {
   const d = new Date(iso);
   if (isNaN(d)) return "";
   const date = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "numeric", month: "short", year: "numeric" }).format(d);
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: true })
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric", minute: "2-digit", hourCycle: "h12" })
     .format(d)
     .replace(/\s?([ap])\.?m\.?/i, " $1m")
     .toLowerCase();
@@ -438,8 +463,10 @@ export function membersFromCsv(text, existing = []) {
 
 /* A backup made by "Download" → the members in it that aren't in
    `existing`, with their allowances, leave and remarks, checked. Vacation leave in
-   a backup from before v2.0 is left out; `dropped` counts it. */
-export function membersFromBackup(text, existing = []) {
+   a backup from before v2.0 is left out; `dropped` counts it. `members` (as
+   listed now) catches someone whose number changed after the backup: their
+   leave is already here under the new one, so they're not added again. */
+export function membersFromBackup(text, existing = [], members = []) {
   const out = { add: [], skipped: 0, dropped: 0, problems: [], rankAllowances: null };
   let data;
   try {
@@ -458,6 +485,7 @@ export function membersFromBackup(text, existing = []) {
     if (!out.rankAllowances) out.problems.push("The rank allowances in this backup aren't right, so they won't be restored.");
   }
   const have = new Set(existing), seen = new Set();
+  const owner = new Map((members || []).flatMap((m) => (m.entries || []).map((e) => [String(e.id), m.emp_no])));
   const day = (v) => v == null || (typeof v === "number" && v >= 0 && v <= 366 && roundHalf(v) === v);
   list.forEach((m, i) => {
     const who = `Member ${i + 1}${m?.emp_no ? ` (${m.emp_no})` : ""}`;
@@ -468,15 +496,17 @@ export function membersFromBackup(text, existing = []) {
     const entitlements = Array.isArray(m.entitlements) ? m.entitlements : [];
     const allEntries = Array.isArray(m.entries) ? m.entries : [];
     const entries = allEntries.filter((e) => e?.kind !== "vacation");
-    if (entitlements.some((e) => !(+e.year >= 2000 && +e.year <= 2100) || !KIND_KEYS.every((k) => day(e[KINDS[k].col]))))
+    if (entitlements.some((e) => !(+e?.year >= 2000 && +e.year <= 2100) || !KIND_KEYS.every((k) => day(e[KINDS[k].col]))))
       return out.problems.push(`${who}: an allowance isn't right.`);
     // Leave already saved stays restorable even if today's form would refuse it.
-    const badEntry = entries.find((e) => checkEntry({ ...e, days: Number(e.days) }, { span: false }));
-    if (badEntry) return out.problems.push(`${who}: leave from ${badEntry.start_date || "?"} isn't right.`);
+    const badEntry = entries.findIndex((e) => checkEntry({ ...e, days: Number(e?.days) }, { span: false }));
+    if (badEntry >= 0) return out.problems.push(`${who}: leave from ${entries[badEntry]?.start_date || "?"} isn't right.`);
     const ids = new Set(entries.filter((e) => e.id != null && e.id !== "").map((e) => String(e.id)));
     const remarks = (Array.isArray(m.remarks) ? m.remarks : []).map((r) => remarkFromBackup(r, ids));
     if (remarks.some((r) => !r)) return out.problems.push(`${who}: a remark isn't right, or is on leave that isn't in the backup.`);
     if (have.has(emp_no)) return out.skipped++;
+    const now = [...ids].map((id) => owner.get(id)).find(Boolean);
+    if (now) return out.problems.push(`${who}: already here as ${now} (their number changed), so left alone.`);
     out.dropped += allEntries.length - entries.length;
     out.add.push({
       emp_no,
@@ -512,13 +542,15 @@ export function leaveCsv(members, month = "") {
 }
 
 /* Check a leave entry before it's saved; returns an error message or "". */
-/* `span: false` skips the check that the days fit inside the dates, for
-   leave already saved (restoring a backup). */
+/* `span: false` skips the checks on what's typed now (the days fit inside the
+   dates, the year makes sense), for leave already saved (restoring a backup). */
 export function checkEntry(e, { span = true } = {}) {
   if (!KINDS[e.kind]) return "Choose sick or departmental leave.";
   if (!parseDate(e.start_date)) return "Enter the first day of leave.";
   if (!parseDate(e.end_date)) return "Enter the last day of leave.";
   if (e.end_date < e.start_date) return "The last day can't be before the first.";
+  // A year typed as "26" on a computer is the year 26: saved, then never seen again.
+  if (span && (yearOf(e.start_date) < 2000 || yearOf(e.end_date) > 2100)) return "Check the year: it should have all four digits, e.g. 2026.";
   const d = Number(e.days);
   if (!(d > 0)) return "Days must be more than 0.";
   if (d > 366) return "That's more than a year of leave. Check the days.";
@@ -741,7 +773,8 @@ export function sortStats(rows, key = "total", dir = -1) {
     })
     .map((x) => x.r);
 }
-/* Totals by station or by rank, most days first. */
+/* Totals by station or by rank, most days first. `perMember` is an average,
+   so it's to a tenth of a day, not the nearest half. */
 export function groupStats(rows, by = "station") {
   const groups = new Map();
   for (const r of rows || []) {
@@ -755,7 +788,7 @@ export function groupStats(rows, by = "station") {
     groups.set(label, g);
   }
   return [...groups.values()]
-    .map((g) => ({ ...g, total: roundHalf(g.total), perMember: roundHalf(g.total / g.members) }))
+    .map((g) => ({ ...g, total: roundHalf(g.total), perMember: Math.round((g.total / g.members) * 10) / 10 }))
     .sort((a, b) => b.total - a.total || a.order - b.order || a.label.localeCompare(b.label));
 }
 /* The overview as a spreadsheet, in the order shown. */

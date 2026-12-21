@@ -47,7 +47,7 @@ const api = http.createServer(async (req, res) => {
 }).listen(API);
 
 // The site, with config.js pointing at that API.
-const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json", ".woff2": "font/woff2" };
 const CONFIG = `window.LT_CONFIG = { api: "http://127.0.0.1:${API}/", contact: "the Divisional leave officer", numericKeypad: true };`;
 const site = http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split("?")[0]);
@@ -726,6 +726,64 @@ try {
   const [{ n: rn }] = await q("select count(*)::int n from remarks where emp_no = 'JFB05102' and restored_at is not null");
   if (rn !== 2) throw new Error("UI restore: restored remarks " + rn);
   console.log("✓ UI: the backup has the remarks, and restoring a member puts theirs back, marked as restored");
+  // UI: every year on a record can be reached, however many there are, and
+  // its leave is on the planner.
+  await q("insert into entries (id, emp_no, kind, start_date, end_date, days) select gen_random_uuid(), 'JFB05102', 'sick', make_date(y, 3, 2), make_date(y, 3, 4), 3 from generate_series($1::int - 7, $1::int - 3) y", [cy]);
+  const small = await (await b.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 1 })).newPage();
+  small.on("pageerror", (e) => errs.push(String(e)));
+  const fits = async (what) => {
+    const over = await small.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    if (over > 0) throw new Error(`UI small phone: ${what} runs ${over}px off the side`);
+  };
+  await small.goto(`http://localhost:${SITE}/`);
+  await small.fill("#emp", "05102"); await fits("the lookup"); await small.click("button[type=submit]");
+  await small.waitForSelector(".lt-balances"); await fits("a record");
+  await small.getByRole("combobox", { name: "Year" }).selectOption(String(cy - 7));
+  await small.getByRole("heading", { name: `Leave taken in ${cy - 7}` }).waitFor();
+  await small.getByRole("img", { name: `${cy - 7} planner: 1 spell of leave, listed below` }).waitFor();
+  if ((await small.locator(".lt-planner b.is-sick").count()) !== 1 || (await small.locator(".lt-entry").count()) !== 1) throw new Error("UI: an old year's leave isn't shown");
+  console.log("✓ UI: a record's older years can all be reached, on a small phone too");
+
+  // UI: no signal while checking who's signed in: say so, and offer another go.
+  await small.route(/\/auth\/me/, (r) => r.abort());
+  await signIn(small, "officer@example.com", "secret123");
+  await small.getByRole("heading", { name: "Couldn't open the records" }).waitFor();
+  if (await small.getByText("can't be used here").count()) throw new Error("UI: blames the account for a lost connection");
+  await small.unroute(/\/auth\/me/);
+  await small.getByRole("button", { name: "Try again" }).click();
+  await small.locator(".lt-member").first().waitFor(); await fits("the officer's list");
+  console.log("✓ UI: a lost connection at sign-in can be tried again");
+
+  // UI: a spreadsheet starts with the mark Excel needs to read accents.
+  await small.getByRole("button", { name: "Download", exact: true }).click();
+  const [csvFile] = await Promise.all([small.waitForEvent("download"), small.getByRole("button", { name: "All leave as a spreadsheet" }).click()]);
+  if (fs.readFileSync(await csvFile.path()).subarray(0, 3).toString("hex") !== "efbbbf") throw new Error("UI: the spreadsheet has no byte-order mark");
+  await small.keyboard.press("Escape");
+  console.log("✓ UI: spreadsheets open in Excel with accents and dashes intact");
+
+  // UI: a slow answer for one Approvals tab never fills the other.
+  await small.getByRole("button", { name: "Approvals", exact: true }).click();
+  const appr = small.getByRole("dialog", { name: "Approvals" });
+  await appr.getByRole("radio", { name: "Decided" }).click();
+  await appr.locator(".lt-status").first().waitFor();
+  await small.route(/requests\?status=pending/, async (r) => { await new Promise((f) => setTimeout(f, 700)); await r.continue(); });
+  await appr.getByRole("radio", { name: "Waiting" }).click();
+  await appr.getByRole("radio", { name: "Decided" }).click();
+  await appr.locator(".lt-status").first().waitFor();
+  await small.waitForTimeout(1000);
+  if (!(await appr.locator(".lt-status").count())) throw new Error("UI approvals: the slow tab's answer replaced the one showing");
+  console.log("✓ UI: switching Approvals tabs quickly shows the right one");
+
+  // UI: a browser that blocks storage can still look up leave and sign in.
+  const blocked = await (await b.newContext({ ...devices["iPhone 13"], deviceScaleFactor: 1 })).newPage();
+  blocked.on("pageerror", (e) => errs.push(String(e)));
+  await blocked.addInitScript(() => Object.defineProperty(window, "localStorage", { get() { throw new DOMException("blocked", "SecurityError"); } }));
+  await blocked.goto(`http://localhost:${SITE}/`);
+  await blocked.fill("#emp", "05102"); await blocked.click("button[type=submit]");
+  await blocked.waitForSelector(".lt-balances");
+  await signIn(blocked, "officer@example.com", "secret123");
+  await blocked.locator(".lt-member").first().waitFor();
+  console.log("✓ UI: works with storage blocked");
   if (errs.length) throw new Error("page errors: " + JSON.stringify(errs));
   console.log("✓ App against the API: all checks passed");
 } finally {
