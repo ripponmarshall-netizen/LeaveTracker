@@ -30,7 +30,7 @@ import { attachDatabasePool } from "@neon/functions";
 import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText, rollOrNull, isValidRoll, ROLL_MAX, ROLE_KEYS, GRANT_KIND, checkPassword,
   cleanRemark, checkRemark, canRemark, remarkFromBackup } from "../logic.js";
 
-export const VERSION = "3.0";
+export const VERSION = "4.0";
 
 // Dates stay as "2026-03-05", not JS Dates; numeric columns come back as numbers.
 pg.types.setTypeParser(1082, (v) => v);

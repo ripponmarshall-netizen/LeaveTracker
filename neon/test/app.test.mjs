@@ -774,6 +774,66 @@ try {
   if (!(await appr.locator(".lt-status").count())) throw new Error("UI approvals: the slow tab's answer replaced the one showing");
   console.log("✓ UI: switching Approvals tabs quickly shows the right one");
 
+  // UI: the dock at the foot of a phone: approvals counted, and the count
+  // drops when a member with a grant waiting is deleted.
+  await small.unroute(/requests\?status=pending/);
+  await small.keyboard.press("Escape"); await appr.waitFor({ state: "detached" });
+  await q("insert into members (emp_no, full_name) values ('JFB26901', 'Test Dockside')");
+  await q(`insert into leave_requests (emp_no, kind, start_date, end_date, days, granted_email, granted_name)
+    values ('JFB26901', 'departmental', make_date($1::int, 6, 1), make_date($1::int, 6, 2), 2, 'asp@example.com', 'Asst. Supt. E. Brown')`, [cy]);
+  await small.reload(); await small.locator(".lt-member", { hasText: "Test Dockside" }).waitFor();
+  const waiting = async () => (await q("select count(*)::int n from leave_requests where status = 'pending'"))[0].n;
+  const dock = small.getByRole("navigation", { name: "Main actions" });
+  const badge = (n) => small.waitForFunction((v) => (document.querySelector(".lt-dock .lt-badge")?.textContent || "0") === v, String(n), { timeout: 4000 });
+  const before = await waiting();
+  await badge(before);
+  await dock.getByRole("button", { name: "Find a member" }).click();
+  if (!(await small.evaluate(() => document.activeElement?.type === "search"))) throw new Error("UI dock: Find doesn't go to the search box");
+  await small.keyboard.type("jfb 26901");
+  await small.waitForFunction(() => document.querySelectorAll(".lt-member").length === 1);
+  await small.locator(".lt-member").click();
+  const gone = small.locator(".lt-modal.is-sheet"); await gone.waitFor();
+  await gone.getByRole("radio", { name: "Details" }).click();
+  await gone.getByRole("button", { name: "Delete member" }).click();
+  await small.locator("[role=alertdialog]").getByRole("button", { name: "Delete" }).click();
+  await gone.waitFor({ state: "detached" });
+  await badge(before - 1);
+  if ((await waiting()) !== before - 1) throw new Error("UI dock: the deleted member's grant is still waiting");
+  console.log("✓ UI: the phone's dock finds a member by number as the roll writes it, and its count drops when they're deleted");
+
+  // UI: tapping a spell picks it out on the planner; tapping again lets go.
+  // With reduced motion on, nothing keeps moving.
+  const calm = await (await b.newContext({ ...devices["iPhone 13"], deviceScaleFactor: 1, reducedMotion: "reduce" })).newPage();
+  calm.on("pageerror", (e) => errs.push(String(e)));
+  await calm.goto(`http://localhost:${SITE}/`);
+  await calm.fill("#emp", "05102"); await calm.click("button[type=submit]");
+  await calm.waitForSelector(".lt-balances");
+  await calm.getByRole("combobox", { name: "Year" }).selectOption(String(cy - 7));
+  const spell = calm.locator(".lt-entry").first();
+  await calm.getByRole("heading", { name: `Leave taken in ${cy - 7}` }).waitFor();
+  await spell.click();
+  await calm.locator(".lt-planner.has-focus b.is-focus").waitFor();
+  if ((await spell.getAttribute("aria-pressed")) !== "true") throw new Error("UI planner: the tapped spell isn't marked");
+  await spell.click();
+  await calm.locator(".lt-planner.has-focus").waitFor({ state: "detached" });
+  await calm.waitForTimeout(200);
+  const moving = await calm.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length);
+  if (moving) throw new Error(`UI reduced motion: ${moving} animations still running`);
+  console.log("✓ UI: a tapped spell is picked out on the planner, and reduced motion is respected");
+
+  // UI: the overview's months add up to the year's totals, and can be picked.
+  await signIn(calm, "supt@example.com", "blue-mountain-coffee");
+  await calm.locator(".lt-months button").first().waitFor();
+  const bars = await calm.$$eval(".lt-months button", (els) => els.map((e) => +e.getAttribute("aria-label").match(/, ([\d.]+) days? in all$/)[1]));
+  const yearDays = (await q("select coalesce(sum(e.days), 0)::float n from entries e join members m using (emp_no) where m.active and e.kind in ('sick', 'departmental') and extract(year from e.start_date) = $1", [cy]))[0].n;
+  if (bars.length !== 12 || bars.reduce((a, x) => a + x, 0) !== yearDays) throw new Error(`UI months: ${bars.join()} should add up to ${yearDays}`);
+  await calm.locator(".lt-months button").nth(0).click();
+  if (!(await calm.locator(".lt-monthsay").textContent()).includes("January")) throw new Error("UI months: picking January doesn't show it");
+  await calm.getByRole("navigation", { name: "On this page" }).getByRole("button", { name: "Waiting" }).click();
+  await calm.waitForFunction(() => document.querySelector("#lt-waiting").getBoundingClientRect().top < innerHeight);
+  if (await calm.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error("UI months: the overview runs off the side");
+  console.log("✓ UI: the overview's months add up to the year, and its dock goes down the page");
+
   // UI: a browser that blocks storage can still look up leave and sign in.
   const blocked = await (await b.newContext({ ...devices["iPhone 13"], deviceScaleFactor: 1 })).newPage();
   blocked.on("pageerror", (e) => errs.push(String(e)));

@@ -53,7 +53,7 @@ await t("CORS and the front door", async () => {
   assert.equal(pre.headers.get("access-control-allow-origin"), "*");
   const front = (await call("GET", "/")).body;
   assert.equal(front.ok, true);
-  assert.equal(front.version, "3.0");
+  assert.equal(front.version, "4.0");
   assert.equal((await admin.query("select to_regclass('remarks') is not null as ok")).rows[0].ok, true, "remarks added too");
   assert.equal((await admin.query("select count(*)::int n from information_schema.columns where table_name = 'remarks' and column_name = 'restored_at'")).rows[0].n, 1);
   // Nothing but the API reaches the tables: the Data API's roles lose them, and those added since.
