@@ -296,6 +296,12 @@ t("search", () => {
   assert.ok(L.matches(m, "antonio"));
   assert.ok(L.matches(m, ""));
   assert.ok(!L.matches(m, "buff bay"));
+  // Words from different places, and numbers as the roll writes them.
+  assert.ok(L.matches(m, "firefighter antonio"));
+  assert.ok(!L.matches(m, "firefighter buff"));
+  assert.ok(L.matches(m, "JFB 14027"));
+  assert.ok(L.matches({ emp_no: "ENO5682", full_name: "A B" }, "eno/5682"));
+  assert.ok(!L.matches({ emp_no: "ENO5682", full_name: "A B" }, "eno/5683"));
 });
 
 t("checking a leave entry", () => {
@@ -330,6 +336,28 @@ t("the year as a planner", () => {
   assert.equal(L.fmtToday(new Date("2026-12-22T03:00:00Z")), "Monday 21 December", "still the 21st in Jamaica");
 });
 
+t("on leave now, or the next leave coming", () => {
+  const e = (start_date, end_date, kind = "departmental") => ({ kind, start_date, end_date, days: 1 });
+  const list = [e("2026-12-28", "2026-12-30"), e("2026-04-13", "2026-04-24"), e("2027-01-04", "2027-01-08")];
+  assert.equal(L.nowOrNext([], "2026-12-22"), null);
+  assert.equal(L.nowOrNext(list, "2027-02-01"), null);
+  assert.deepEqual([L.nowOrNext(list, "2026-12-22").when, L.nowOrNext(list, "2026-12-22").inDays], ["next", 6]);
+  assert.equal(L.nowOrNext(list, "2026-12-27").inDays, 1);
+  for (const d of ["2026-12-28", "2026-12-30"]) assert.equal(L.nowOrNext(list, d).when, "now");
+  assert.equal(L.nowOrNext(list, "2026-12-31").e.start_date, "2027-01-04");
+});
+t("leave over New Year, and leave month by month", () => {
+  const over = { kind: "sick", start_date: "2025-12-30", end_date: "2026-01-02", days: 4 };
+  assert.deepEqual(L.carriedInto([over, { kind: "sick", start_date: "2026-01-05", end_date: "2026-01-05", days: 1 }], 2026), [over]);
+  assert.deepEqual(L.carriedInto([over], 2025), []);
+  const ms = [{ entries: [over, { kind: "departmental", start_date: "2026-04-30", end_date: "2026-05-04", days: 2.5 }] },
+    { entries: [{ kind: "sick", start_date: "2026-04-01", end_date: "2026-04-01", days: 0.5 }, { kind: "vacation", start_date: "2026-04-01", end_date: "2026-04-09", days: 9 }] }, {}];
+  const y = L.monthTotals(ms, 2026);
+  assert.equal(y.length, 12);
+  assert.deepEqual(y[3], { name: "Apr", total: 3, sick: 0.5, departmental: 2.5 });
+  assert.equal(y[0].total + y[4].total, 0);
+  assert.equal(L.monthTotals(ms, 2025)[11].sick, 4);
+});
 t("every file the site loads carries this version, so a browser never mixes two", () => {
   const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
   const version = /const VERSION = "([\d.]+)"/.exec(read("./app.js"))[1];

@@ -4,17 +4,19 @@
    #admin   staff sign in: the leave officer keeps the records, Assistant
             Superintendents grant departmental leave for the leave officer
             to approve, and the Superintendent sees everything read only
-   Every screen opens with a dark band (Band) holding its title and its one
-   main thing, then ruled sections on the page below. One square is one day,
-   everywhere: in the planner, in an allowance and beside a spell of leave.
-   Phones get one column; wider screens spread out into columns (styles.css),
-   and a member's sheet opens as a panel from the right instead of rising
-   from the bottom. */
+   Every screen opens with a warm band (Band) holding its title and its one
+   main thing, curving into the page below. One dot is one day in an
+   allowance; the planner draws the year. Coral is sick leave and indigo is
+   departmental, everywhere.
+   Phones get one column and a floating dock; wider screens spread out into
+   columns (styles.css), and a member's sheet opens as a panel from the right
+   instead of rising from the bottom. */
 import {
   html, render, useState, useEffect, useRef, useMemo,
   Section, SectionHead, SegToggle, Collapse, FoldRow, SkeletonRows, Modal, ModalHead,
   Field, Switch, Spinner, showToast, ToastHost, askConfirm, ConfirmHost, cx,
   SearchIcon, RefreshIcon, CheckIcon, TrashIcon, ChevronIcon, MarkIcon, EyeIcon, EyeOffIcon,
+  PlusIcon, ArrowIcon, PeopleIcon, InboxIcon, ClockIcon, BarsIcon, KindIcon, Orbs, Split, Dock, useParts, useGlide, prefersReducedMotion,
 } from "./ui.js";
 import { createContext, useContext } from "./vendor/preact-htm.js";
 import * as L from "./logic.js";
@@ -22,7 +24,7 @@ import { api, DEMO, DEMO_PASSWORD, DEMO_ACCOUNTS } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "3.0";
+const VERSION = "4.0";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -117,6 +119,8 @@ function numOrNull(s) {
 function applyTheme(pref) {
   const t = pref === "auto" ? (media("(prefers-color-scheme: light)") ? "light" : "dark") : pref;
   document.documentElement.setAttribute("data-theme", t);
+  // The browser's own bar matches the header (index.html sets it first).
+  document.querySelector("meta[name=theme-color]")?.setAttribute("content", t === "dark" ? "#33347f" : "#4d4fbe");
 }
 function useTheme() {
   const [pref, setPref] = useState(() => store.get("lt:theme") || "auto");
@@ -153,16 +157,27 @@ function useRoute() {
 /* ------------------------------------------------------------ chrome */
 function Header({ route }) {
   const [scrolled, setScrolled] = useState(false);
+  // Already signed in: say so, rather than "Staff sign in".
+  const [staff, setStaff] = useState(false);
+  useEffect(() => {
+    let off, gone = false;
+    api.getUser().then((u) => !gone && setStaff(!!u), () => {});
+    api.onAuthChange((u) => setStaff(!!u)).then((f) => (gone ? f() : (off = f)));
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 4);
     on();
     addEventListener("scroll", on, { passive: true });
     return () => removeEventListener("scroll", on);
   }, []);
-  return html`<header class=${cx("lt-header lt-ink", scrolled && "is-scrolled")}>
+  return html`<header class=${cx("lt-header", scrolled && "is-scrolled")}>
     <div class="lt-wrap lt-header-inner">
       <a class="lt-brand" href="#" aria-label="Portland Division Leave Tracker, check your leave">
-        <${MarkIcon} size=${26} />
+        <${MarkIcon} size=${36} />
         <span class="lt-header-title">
           <span class="lt-header-name">Leave Tracker</span>
           <span class="lt-header-sub">Portland Division</span>
@@ -170,7 +185,7 @@ function Header({ route }) {
       </a>
       ${route === "admin"
         ? html`<a class="lt-head-btn" href="#" aria-label="Close and go back to leave lookup">Close</a>`
-        : html`<a class="lt-head-btn" href="#admin">Staff sign in</a>`}
+        : html`<a class="lt-head-btn" href="#admin">${staff ? "Staff area" : "Staff sign in"}</a>`}
     </div>
   </header>`;
 }
@@ -186,11 +201,11 @@ function Footer({ pref, setPref }) {
   </div></footer>`;
 }
 
-/* The dark band every screen opens with. */
+/* The warm band every screen opens with, under the header's curve. */
 function Band({ class: cls, admin, children }) {
-  return html`<section class=${cx("lt-band lt-ink", cls)}><div class="lt-wrap">
-    <${DemoBanner} admin=${admin} />
+  return html`<section class=${cx("lt-band", cls)}><${Orbs} /><div class="lt-wrap">
     ${children}
+    <${DemoBanner} admin=${admin} />
   </div></section>`;
 }
 
@@ -206,24 +221,25 @@ function DemoBanner({ admin }) {
   </p>`;
 }
 
-/* ------------------------------------------------------ days as squares */
-/* The year on one sheet, a square to a day, as on a station's wall: leave
-   filled in with its kind's colour, weekends a shade darker, today outlined.
-   `pick` ({ start_date, end_date }) outlines dates being chosen. */
-function Planner({ entries, year, pick }) {
+/* --------------------------------------------------------- days, drawn */
+/* The year on one sheet, a cell to a day, as on a station's wall: each spell
+   a bar in its kind's colour, weekends a shade darker, today ringed. `pick`
+   ({ start_date, end_date }) outlines dates being chosen; `focus` (an
+   entry's id) picks one spell out from the rest. */
+function Planner({ entries, year, pick, focus }) {
   const months = useMemo(() => L.plannerMonths(entries, year), [entries, year]);
   const picked = pick ? L.plannerMonths([pick], year) : null;
   const today = L.todayISO();
   const now = +today.slice(0, 4) === +year ? { m: +today.slice(5, 7) - 1, d: +today.slice(8) } : null;
   const n = new Set(months.flatMap((m) => m.spells.map((s) => s.e.id))).size;
-  const bar = (s, cls) => html`<b key=${s.e.id || cls} class=${cls} style=${{ gridColumn: `${s.from + 1} / ${s.to + 2}`, "--n": s.to - s.from + 1 }} />`;
-  return html`<div class="lt-planner" role="img" aria-label=${n ? `${year} planner: ${plural(n, "spell")} of leave, listed below` : `${year} planner, no leave on it`}>
+  const bar = (s, cls, i) => html`<b key=${s.e.id || cls} class=${cls} style=${{ gridColumn: `${s.from + 1} / ${s.to + 2}`, "--i": i }} />`;
+  return html`<div class=${cx("lt-planner", focus && "has-focus")} role="img" aria-label=${n ? `${year} planner: ${plural(n, "spell")} of leave, listed below` : `${year} planner, no leave on it`}>
     <div class="lt-pl-month is-axis">${[1, 5, 10, 15, 20, 25, 30].map((d) => html`<span key=${d} style=${{ gridColumn: d + 1 }}>${d}</span>`)}</div>
     ${months.map((m, i) => html`<div key=${m.name} class="lt-pl-month">
       <span>${m.name}</span>
       ${Array.from({ length: m.days }, (_, d) => html`<i key=${d} class=${(m.weekday + d) % 7 % 6 === 0 ? "is-end" : ""} style=${{ gridColumn: d + 2 }} />`)}
-      ${m.spells.map((s) => bar(s, cx(kindCls(s.e.kind), s.e.waiting && "is-waiting")))}
-      ${picked?.[i].spells.map((s) => bar(s, "is-pick"))}
+      ${m.spells.map((s) => bar(s, cx(kindCls(s.e.kind), s.e.waiting && "is-waiting", focus && s.e.id === focus && "is-focus"), i))}
+      ${picked?.[i].spells.map((s) => bar(s, "is-pick", 0))}
       ${now?.m === i && html`<b class="is-today" style=${{ gridColumn: now.d + 1 }} />`}
     </div>`)}
   </div>`;
@@ -245,7 +261,7 @@ function DayCount({ allowed, taken, waiting = 0 }) {
   if (n > 60) return html`<div class="lt-daybar" aria-hidden="true"><i style=${{ width: `${Math.min(100, ((taken + waiting) / (allowed || n)) * 100)}%` }} /></div>`;
   return html`<div class="lt-days" aria-hidden="true">${Array.from({ length: n }, (_, i) => {
     const used = taken - i, over = allowed != null && i >= allowed;
-    return html`<i key=${i} class=${cx(used >= 1 ? "is-used" : used > 0 ? "is-half" : i < taken + waiting && "is-waiting", over && "is-over")} />`;
+    return html`<i key=${i} style=${{ "--i": i }} class=${cx(used >= 1 ? "is-used" : used > 0 ? "is-half" : i < taken + waiting && "is-waiting", over && "is-over")} />`;
   })}</div>`;
 }
 
@@ -334,10 +350,10 @@ function LookupView({ onFound }) {
     <${Band} class="is-hero">
       <div class="lt-hero">
         <div>
-          <h1 class="lt-title is-big">Check your leave</h1>
+          <h1 class="lt-title is-big"><${Split} text="Check your leave" /></h1>
           <p class="lt-lede">Sick and departmental leave for this year and the years before: days allowed, taken and left.</p>
         </div>
-        <form onSubmit=${submit} novalidate>
+        <form class="lt-card" onSubmit=${submit} novalidate>
           <label class="label" for="emp">Employment number<span class="sr-only">, the digits after JFB or ENO</span></label>
           <div ref=${boxRef}>
             <${EmpNoInput} big id="emp" inputRef=${inputRef} value=${emp} placeholder="00000"
@@ -347,7 +363,7 @@ function LookupView({ onFound }) {
           </div>
           ${error && html`<div id="emp-error" class="lt-error" role="alert">${error}</div>`}
           <button type="submit" class="lt-btn is-primary is-lg is-block" disabled=${busy}>
-            ${busy ? html`<${Spinner} /> Checking…` : "Check my leave"}
+            ${busy ? html`<${Spinner} /> Checking…` : html`Check my leave <${ArrowIcon} />`}
           </button>
           <label class="lt-remember">
             <span>Remember my number on this device</span>
@@ -360,8 +376,8 @@ function LookupView({ onFound }) {
       <${Section}>
         <${SectionHead} title=${year} right=${html`<span class="lt-head-note">Today is ${L.fmtToday()}</span>`} />
         <div class="lt-lookplan">
-          <${Planner} entries=${NO_LEAVE} year=${year} />
-          <p class="lt-note">Your record puts your leave on this planner, a square to a day, and shows when the leave officer last updated it.
+          <div class="lt-card"><${Planner} entries=${NO_LEAVE} year=${year} /></div>
+          <p class="lt-note">Your record puts your leave on this planner, a cell to a day, and shows when the leave officer last updated it.
             Only ${CONTACT} can change a record, so if something looks wrong, speak to them.</p>
         </div>
       <//>
@@ -386,14 +402,19 @@ function UpdatedLine({ iso, onRefresh, busy }) {
   </div>`;
 }
 
+/* A kind of leave as a coloured disc with its sign. */
+function KindMark({ kind, waiting }) {
+  return html`<span class=${cx("lt-kind", kindCls(kind), waiting && "is-waiting")} aria-hidden="true"><${KindIcon} kind=${kind} size=${20} /></span>`;
+}
+
 /* One kind of leave: what's left, large, then the allowance day by day. */
 function Balance({ b, title = L.KINDS[b.kind].label, waiting = 0, children }) {
   const has = b.allowed != null;
   const big = has ? Math.abs(b.left) : b.taken;
   return html`<div class=${cx("lt-balance", kindCls(b.kind))}>
-    <h3 class="lt-balance-name">${title}</h3>
+    <h3 class="lt-balance-name"><${KindMark} kind=${b.kind} /><span>${title}</span></h3>
     <div class=${cx("lt-balance-fig", b.over && "is-over")}>
-      <span class="lt-balance-big">${L.fmtNum(big)}</span>
+      <span class="lt-balance-big"><span key=${L.fmtNum(big)}>${L.fmtNum(big)}</span></span>
       <span class="lt-balance-unit">${daysWord(big)} ${has ? (b.over ? "over" : "left") : "taken"}</span>
     </div>
     <${DayCount} allowed=${b.allowed} taken=${b.taken} waiting=${waiting} />
@@ -408,10 +429,11 @@ function Balances({ sum }) {
 }
 
 /* One spell of leave: when, what kind, how many days. */
-function EntryRow({ e, withYear, onClick }) {
+function EntryRow({ e, withYear, onClick, pressed }) {
   const Tag = onClick ? "button" : "div";
-  return html`<${Tag} type=${onClick ? "button" : undefined} class="lt-entry" onClick=${onClick}>
-    <span class=${cx("lt-entry-mark", kindCls(e.kind), e.waiting && "is-waiting")} aria-hidden="true" />
+  return html`<${Tag} type=${onClick ? "button" : undefined} class="lt-entry" onClick=${onClick}
+    aria-pressed=${pressed == null ? undefined : pressed ? "true" : "false"}>
+    <${KindMark} kind=${e.kind} waiting=${e.waiting} />
     <span class="lt-entry-main">
       <span class="lt-entry-title">${L.fmtRange(e.start_date, e.end_date, withYear)}</span>
       <span class="lt-entry-sub">
@@ -428,6 +450,17 @@ function EntryRow({ e, withYear, onClick }) {
    the one being shown. */
 const yearChoices = (list, shown) => [...new Set([...list, shown])].sort((a, b) => b - a);
 
+/* "On leave now, until 24 Apr", or the next leave coming. */
+function NowOrNext({ entries }) {
+  const n = L.nowOrNext(entries);
+  if (!n) return null;
+  const far = L.yearOf(n.e.start_date) !== L.currentYear();
+  return html`<p class=${cx("lt-next", kindCls(n.e.kind))}><${KindMark} kind=${n.e.kind} />
+    <span>${n.when === "now"
+      ? html`<b>On leave now</b>, until ${L.fmtRange(n.e.end_date, n.e.end_date, L.yearOf(n.e.end_date) !== L.currentYear())}`
+      : html`Next leave <b>${n.inDays === 1 ? "tomorrow" : `in ${n.inDays} days`}</b>: ${L.fmtRange(n.e.start_date, n.e.end_date, far)}`}</span></p>`;
+}
+
 function RecordView({ record, onBack, onUpdate }) {
   const [year, setYear] = useState(() => L.currentYear());
   const years = useMemo(() => yearChoices(L.yearsFor(record), year), [record, year]);
@@ -438,20 +471,31 @@ function RecordView({ record, onBack, onUpdate }) {
   // A filter on a kind that's no longer there (after a refresh) shows all.
   const showing = kindsThisYear.some((k) => k.key === filter) ? filter : "all";
   const shown = showing === "all" ? sum.entries : sum.entries.filter((e) => e.kind === showing);
-  useEffect(() => setFilter("all"), [year]);
+  // A spell tapped in the list is picked out on the planner.
+  const [focus, setFocus] = useState(null);
+  const planner = useRef(null);
+  const find = (id) => {
+    setFocus((cur) => (cur === id ? null : id));
+    if (focus !== id) planner.current?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+  };
+  useEffect(() => {
+    setFilter("all");
+    setFocus(null);
+  }, [year]);
+  const carried = useMemo(() => L.carriedInto(record.entries, year), [record, year]);
   const refresh = async () => {
     setBusy(true);
     try {
       const rec = await api.lookup(record.emp_no);
       if (!rec) {
-        showToast("This record is no longer available.");
+        showToast("This record is no longer available.", { bad: true });
         return onBack();
       }
       const changed = rec.updated_at !== record.updated_at;
       onUpdate(rec);
       showToast(changed ? "Record updated" : "Already up to date");
     } catch (e) {
-      showToast(e.message);
+      showToast(e.message, { bad: true });
     } finally {
       setBusy(false);
     }
@@ -462,8 +506,9 @@ function RecordView({ record, onBack, onUpdate }) {
     <${Band}>
       <div class="lt-bandhead">
         <div>
-          <h1 class="lt-title lt-name">${record.full_name}</h1>
+          <h1 class="lt-title lt-name"><${Split} text=${record.full_name} /></h1>
           <p class="lt-meta">${meta}</p>
+          <${NowOrNext} entries=${record.entries} />
         </div>
         <${UpdatedLine} iso=${record.updated_at} onRefresh=${refresh} busy=${busy} />
       </div>
@@ -476,15 +521,16 @@ function RecordView({ record, onBack, onUpdate }) {
       <//>
       <${Section} class="lt-area-leave">
         <${SectionHead} title=${`Leave taken in ${year}`} right=${html`<${PlannerKey} today=${year === L.currentYear()} />`} />
-        <${Planner} entries=${record.entries} year=${year} />
+        <div class="lt-card" ref=${planner}><${Planner} entries=${record.entries} year=${year} focus=${focus} />
+          ${carried.map((e) => html`<p key=${e.id} class="lt-hint">${L.fmtRange(e.start_date, e.end_date, true)} counts in ${L.yearOf(e.start_date)}, the year it started.</p>`)}</div>
         ${kindsThisYear.length > 1 && html`<div class="lt-filter">
           <${SegToggle} small label="Show" value=${showing} onChange=${setFilter}
             options=${[{ v: "all", l: `All ${sum.entries.length}` }, ...kindsThisYear.map((k) => ({ v: k.key, l: k.short }))]} />
         </div>`}
         ${shown.length
-          ? html`<div class="lt-list">${shown.map((e) => html`<${EntryRow} key=${e.id} e=${e} />`)}</div>`
+          ? html`<div class="lt-list">${shown.map((e) => html`<${EntryRow} key=${e.id} e=${e} pressed=${focus === e.id} onClick=${() => find(e.id)} />`)}</div>`
           : html`<div class="lt-empty">No leave recorded in ${year}.</div>`}
-        <p class="lt-note">Leave counts toward the year it starts in. Something not right? Speak to ${CONTACT}.</p>
+        <p class="lt-note">${shown.length ? "Tap a spell of leave to find it on the planner. " : ""}Leave counts toward the year it starts in. Something not right? Speak to ${CONTACT}.</p>
       <//>
       <div class="lt-area-back">
         <button type="button" class="lt-btn is-block" onClick=${onBack}>Check another number</button>
@@ -612,7 +658,7 @@ function AdminView() {
       // promotion's next step).
       if (m && newEmp !== emp) setSheet((s) => (s?.emp === emp ? { ...s, emp: newEmp } : s));
     } catch (e) {
-      showToast(e.message);
+      showToast(e.message, { bad: true });
     }
   };
   const openSheet = (emp, tab = "leave") => {
@@ -621,7 +667,7 @@ function AdminView() {
   };
 
   if (user === undefined || (user && me === null && !loadErr))
-    return html`<main><${Band} class="is-waiting"><div class="lt-title">Leave records</div><//>
+    return html`<main><${Band} class="is-waiting"><div class="lt-title"><${Split} text="Leave records" /></div><//>
       <div class="lt-wrap"><${SkeletonRows} label="Checking your sign-in" /></div></main>`;
   if (!user) return html`<${SignIn} />`;
   if (!me) return html`<${NotAdmin} user=${user} error=${loadErr} onRetry=${askWho} />`;
@@ -638,7 +684,7 @@ function AdminView() {
   const list = L.sortMembers((members || []).filter((m) => L.matches(m, q)), sort.key, sort.dir, year);
   const sheetMember = sheet && (members || []).find((m) => m.emp_no === sheet.emp);
   const cy = L.currentYear();
-  const years = yearChoices([cy + 1, cy - 1, ...(members || []).flatMap((m) => L.yearsFor(m))], year);
+  const years = yearChoices([cy + 1, cy, cy - 1, ...(members || []).flatMap((m) => L.yearsFor(m))], year);
   const sortBy = (s) => setSort((cur) => (cur.key === s.key ? { key: s.key, dir: -cur.dir } : { key: s.key, dir: s.dir }));
 
   return html`<${MeContext.Provider} value=${me}>
@@ -653,12 +699,12 @@ function AdminView() {
       <div class="lt-wrap lt-admin">
         <div class="lt-admin-side">
           ${grants?.length > 0 && html`<${ApprovalsButton} grants=${grants} onClick=${() => setApproving(true)} />`}
-          <button type="button" class="lt-btn is-primary is-block" onClick=${() => setAdding(true)}>Add member</button>
+          <button type="button" class="lt-btn is-primary is-block in-dock" onClick=${() => setAdding(true)}><${PlusIcon} size=${18} /> Add member</button>
           <div class="lt-tools">
             <button type="button" onClick=${() => setRankDlg(true)} disabled=${!table}>Rank allowances</button>
             <button type="button" onClick=${() => setImporting(true)} disabled=${members == null}>Import members</button>
-            <button type="button" onClick=${() => setApproving(true)}>Approvals</button>
-            <button type="button" onClick=${() => setLogOpen(true)}>Change log</button>
+            <button type="button" class="in-dock" onClick=${() => setApproving(true)}>Approvals</button>
+            <button type="button" class="in-dock" onClick=${() => setLogOpen(true)}>Change log</button>
             <button type="button" onClick=${() => setDownloading(true)} disabled=${!members?.length}>Download</button>
           </div>
           ${tableErr && html`<div class="lt-error">Rank allowances couldn't load (${tableErr}). Reload to try again.</div>`}
@@ -676,9 +722,9 @@ function AdminView() {
           ${members == null && !loadErr
             ? html`<${SkeletonRows} label="Loading members" />`
             : list.length
-              ? html`<div class="lt-list">
-                  ${list.map((m) => html`<${MemberRow} key=${m.emp_no} m=${m} year=${year} onOpen=${() => openSheet(m.emp_no)} />`)}
-                </div>`
+              ? html`<${GlideList} order=${list.map((m) => m.emp_no)}>
+                  ${list.map((m, i) => html`<${MemberRow} key=${m.emp_no} i=${i} m=${m} year=${year} onOpen=${() => openSheet(m.emp_no)} />`)}
+                <//>`
               : members && html`<div class="lt-empty">
                   ${q ? `No members match “${q}”.` : "No members yet. Add the first one with Add member."}
                 </div>`}
@@ -689,13 +735,26 @@ function AdminView() {
         </section>
       </div>
     </main>
+    <${Dock} label="Main actions" items=${[
+      { id: "find", label: "Find a member", short: "Find", icon: html`<${SearchIcon} size=${21} />`, onClick: () => {
+        // Focus first: an iPhone only opens its keyboard straight from the tap.
+        searchRef.current?.focus({ preventScroll: true });
+        searchRef.current?.scrollIntoView({ block: "start" });
+      } },
+      { id: "approve", label: "Approvals", icon: html`<${InboxIcon} size=${21} />`, badge: grants?.length, onClick: () => setApproving(true) },
+      { id: "log", label: "Change log", short: "Log", icon: html`<${ClockIcon} size=${21} />`, onClick: () => setLogOpen(true) },
+      { id: "add", label: "Add member", short: "Add", main: true, icon: html`<${PlusIcon} size=${22} />`, onClick: () => setAdding(true) },
+    ]} />
     ${sheetMember && html`<${MemberSheet} key=${"sheet"} member=${sheetMember} initialYear=${year} initialTab=${sheet.tab}
         jump=${jump} leaving=${leaving} table=${table || {}}
         onClose=${() => { setSheet(null); setJump(null); }}
         onAddLeave=${(y) => setEntry({ emp: sheetMember.emp_no, entry: null, year: y })}
         onEditLeave=${(e) => setEntry({ emp: sheetMember.emp_no, entry: e, year: L.yearOf(e.start_date) })}
         onChanged=${(newEmp) => refreshOne(sheet.emp, newEmp || sheet.emp)}
-        onDeleted=${(emp) => setMembers((l) => (l || []).filter((m) => m.emp_no !== emp))} />`}
+        onDeleted=${(emp) => {
+          setMembers((l) => (l || []).filter((m) => m.emp_no !== emp));
+          loadGrants(); // any waiting for them went too
+        }} />`}
     ${entry && html`<${EntryDialog} ...${entry}
         name=${(members || []).find((m) => m.emp_no === entry.emp)?.full_name}
         others=${(members || []).find((m) => m.emp_no === entry.emp)?.entries || []}
@@ -708,7 +767,12 @@ function AdminView() {
         }}
         onDeleted=${(id) => {
           setLeaving((l) => [...l, id]);
-          setTimeout(() => { refreshOne(entry.emp).then(() => setLeaving((l) => l.filter((x) => x !== id))); }, 240);
+          setTimeout(() => {
+            // Gone from the list now, so it can't come back if the refresh fails.
+            setMembers((list) => (list || []).map((m) => (m.emp_no === entry.emp ? { ...m, entries: m.entries.filter((x) => x.id !== id) } : m)));
+            setLeaving((l) => l.filter((x) => x !== id));
+            refreshOne(entry.emp);
+          }, 260);
         }} />`}
     ${adding && html`<${Modal} label="Add member" maxWidth=${440} onClose=${() => setAdding(false)}>
         ${(close) => html`
@@ -745,12 +809,26 @@ function LeftCell({ b }) {
     <span aria-hidden="true">${fig(b.left)}</span><span class="sr-only">${says}</span></span>`;
 }
 
-function MemberRow({ m, year, onOpen }) {
+/* A list whose rows glide when it's sorted another way. */
+function GlideList({ order, children }) {
+  const ref = useGlide(order.join());
+  return html`<div ref=${ref} class="lt-list is-rows">${children}</div>`;
+}
+/* Each station keeps one of five pastels, so a mixed list can be scanned. */
+const tint = (station) => {
+  const s = String(station || "").trim().toLowerCase();
+  let n = 0;
+  for (const c of s) n = (n * 31 + c.charCodeAt(0)) % 997;
+  return s ? `is-t${n % 5}` : "";
+};
+
+function MemberRow({ m, i = 0, year, onOpen }) {
   const s = L.summarise(m, year);
   const rank = L.rankLabel(m.rank);
   const stale = !!m.updated_at && L.isStale(m.updated_at);
-  return html`<button type="button" class=${cx("lt-member", !m.active && "is-inactive")} onClick=${onOpen}>
-    <span class="lt-roll" title=${m.roll_order ? "Place on the nominal roll" : ""}>${m.roll_order || "–"}</span>
+  return html`<button type="button" data-k=${m.emp_no} style=${{ "--i": Math.min(i, 12) }}
+    class=${cx("lt-member", !m.active && "is-inactive")} onClick=${onOpen}>
+    <span class=${cx("lt-roll", tint(m.station))} title=${m.roll_order ? "Place on the nominal roll" : ""}>${m.roll_order || "–"}</span>
     <span class="lt-member-main">
       <span class="lt-member-name">${m.full_name}</span>
       <span class="lt-member-sub">${m.emp_no}<span class="is-phone">${[rank, m.station].filter(Boolean).map((x) => ` · ${x}`).join("")}</span>${m.active ? "" : " · Inactive"}</span>
@@ -808,10 +886,10 @@ function SignIn() {
     <${Band} class="is-hero is-tall" admin>
       <div class="lt-hero">
         <div>
-          <h1 class="lt-title is-big">Staff sign in</h1>
+          <h1 class="lt-title is-big"><${Split} text="Staff sign in" strong="sign in" /></h1>
           <p class="lt-lede">For the leave officer, the Assistant Superintendents and the Superintendent. Checking your own leave? You don't need to sign in: <a href="#">use your employment number</a>.</p>
         </div>
-        <form onSubmit=${submit} novalidate>
+        <form class="lt-card" onSubmit=${submit} novalidate>
         <${Field} label="Email">
           <input ref=${emailRef} class="lt-input" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.currentTarget.value)} />
         <//>
@@ -831,7 +909,7 @@ function SignIn() {
           </div>
         </div>
         ${error && html`<div class="lt-error" role="alert">${error}</div>`}
-        <button type="submit" class="lt-btn is-primary is-lg is-block" disabled=${busy}>${busy ? html`<${Spinner} /> Signing in…` : "Sign in"}</button>
+        <button type="submit" class="lt-btn is-primary is-lg is-block" disabled=${busy}>${busy ? html`<${Spinner} /> Signing in…` : html`Sign in <${ArrowIcon} />`}</button>
         </form>
       </div>
     <//>
@@ -884,7 +962,7 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
   return html`<${Modal} sheet label=${member.full_name} maxWidth=${560} onClose=${closed}>
     ${(close) => html`
       <${ModalHead} onClose=${close}>
-        <div class="lt-modal-title is-big">${member.full_name}</div>
+        <div class="lt-modal-title is-big"><${Split} text=${member.full_name} /></div>
         <div class="lt-meta">${meta}</div>
       <//>
       <${UpdatedLine} iso=${member.updated_at} />
@@ -898,7 +976,7 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
       </div>`}
       ${tab === "leave" && html`<div key=${"l" + year} class="lt-swap">
         <${Balances} sum=${sum} />
-        <${Planner} entries=${member.entries} year=${year} />
+        <div class="lt-card"><${Planner} entries=${member.entries} year=${year} /></div>
         <button type="button" class="lt-btn is-primary is-block" onClick=${() => onAddLeave(year)}>Add leave</button>
         ${sum.entries.length
           ? html`<div class="lt-list">${sum.entries.map((e) => html`<${FoldRow} key=${e.id} leaving=${leaving.includes(e.id)}>
@@ -1525,7 +1603,7 @@ const meName = (me) => me?.name || me?.email || "";
 function StaffHead({ me, title }) {
   return html`<div class="lt-bandhead">
     <div>
-      <h1 class="lt-title">${title}</h1>
+      <h1 class="lt-title"><${Split} text=${title} /></h1>
       <p class="lt-meta"><span>Signed in as ${meName(me)}</span>${L.ROLES[me.role] ? html`<span> · ${L.ROLES[me.role].label}</span>` : ""}</p>
     </div>
     <div class="lt-bandacts">
@@ -1840,7 +1918,7 @@ function GrantCard({ g, mode = "view", member, onDone }) {
       ${mode !== "approve" && html`<${StatusPill} status=${g.status} />`}
     </div>
     <div class="lt-grant-leave">
-      <span class="lt-entry-mark is-dept" aria-hidden="true" />
+      <${KindMark} kind=${L.GRANT_KIND} waiting=${g.status === "pending"} />
       <span>Departmental leave, ${L.fmtRange(g.start_date, g.end_date, true)}</span>
       <b>${L.fmtDays(g.days)}</b>
     </div>
@@ -1957,6 +2035,7 @@ function GrantArea({ me }) {
   const ordered = [...(mine || []).filter((g) => g.status === "pending"), ...(mine || []).filter((g) => g.status !== "pending")];
   const shown = all ? ordered : ordered.slice(0, Math.max(4, count("pending")));
   const member = open && (members || []).find((m) => m.emp_no === open);
+  const [at, go] = useParts(["lt-members", "lt-grants"]);
   return html`
     <main>
       <${Band} admin>
@@ -1964,21 +2043,21 @@ function GrantArea({ me }) {
         <${Figures} items=${[["pending", "waiting"], ["approved", "approved"], ["rejected", "not approved"]].map(([st, label]) => ({ n: mine ? count(st) : null, label }))} />
       <//>
       <div class="lt-wrap lt-staff">
-        <section class="lt-staff-main" aria-label="Members">
+        <section id="lt-members" class="lt-staff-main" aria-label="Members">
           <${SectionHead} title="Grant leave" subtitle="Choose a member. It goes to the leave officer, and onto the member's record once they approve it." />
           <${SearchBar} q=${q} setQ=${setQ} onReload=${() => { setMembers(null); load(); }} />
           ${error && html`<div class="lt-error" role="alert">${error}</div>`}
           ${members == null
             ? !error && html`<${SkeletonRows} label="Loading members" />`
             : list.length
-              ? html`<div class="lt-list">${list.map((m) => html`<${GrantMemberRow} key=${m.emp_no} m=${m} year=${year} onOpen=${() => setOpen(m.emp_no)} />`)}</div>`
+              ? html`<div class="lt-list is-rows">${list.map((m, i) => html`<${GrantMemberRow} key=${m.emp_no} i=${i} m=${m} year=${year} onOpen=${() => setOpen(m.emp_no)} />`)}</div>`
               : html`<div class="lt-empty">${q ? `No members match “${q}”.` : "No members yet."}</div>`}
           ${members?.length > 0 && html`<p class="lt-note">
             ${q ? `${list.length} of ${plural(members.length, "member")}` : plural(members.length, "member")}.
             Figures are departmental days left in ${year}, after any grants waiting for approval.
           </p>`}
         </section>
-        <section class="lt-staff-side">
+        <section id="lt-grants" class="lt-staff-side">
           <${SectionHead} title="Your grants" subtitle=${mine?.length ? "Waiting ones first, then the newest." : null} />
           ${mine == null
             ? !error && html`<${SkeletonRows} label="Loading your grants" />`
@@ -1992,13 +2071,17 @@ function GrantArea({ me }) {
         </section>
       </div>
     </main>
+    <${Dock} label="On this page" items=${[
+      { id: "m", label: "Members", icon: html`<${PeopleIcon} size=${21} />`, on: at === "lt-members", onClick: () => go("lt-members") },
+      { id: "g", label: "Go to your grants", short: "Your grants", icon: html`<${InboxIcon} size=${21} />`, on: at === "lt-grants", badge: count("pending"), onClick: () => go("lt-grants") },
+    ]} />
     ${member && html`<${GrantSheet} member=${member} onClose=${() => setOpen(null)} onSent=${load} />`}`;
 }
 
-function GrantMemberRow({ m, year, onOpen }) {
+function GrantMemberRow({ m, i = 0, year, onOpen }) {
   const b = L.grantBalance(m, m.pending, year);
-  return html`<button type="button" class="lt-member is-grant" onClick=${onOpen}>
-    <span class="lt-roll">${m.roll_order || "–"}</span>
+  return html`<button type="button" class="lt-member is-grant" data-k=${m.emp_no} style=${{ "--i": Math.min(i, 12) }} onClick=${onOpen}>
+    <span class=${cx("lt-roll", tint(m.station))}>${m.roll_order || "–"}</span>
     <span class="lt-member-main">
       <span class="lt-member-name">${m.full_name}</span>
       <span class="lt-member-sub">${[m.emp_no, L.rankLabel(m.rank), m.station].filter(Boolean).join(" · ")}</span>
@@ -2070,7 +2153,7 @@ function GrantSheet({ member, onClose, onSent }) {
       };
       return html`
         <${ModalHead} onClose=${close}>
-          <div class="lt-modal-title is-big">${member.full_name}</div>
+          <div class="lt-modal-title is-big"><${Split} text=${member.full_name} /></div>
         <div class="lt-meta">${meta}</div>
         <//>
         <div role="status">
@@ -2078,8 +2161,8 @@ function GrantSheet({ member, onClose, onSent }) {
             <b>${L.fmtNum(b.taken)}</b> taken${b.waiting ? html`, <b>${L.fmtNum(b.waiting)}</b> waiting for approval` : ""}${b.allowed != null ? `, of ${L.fmtNum(b.allowed)}` : ", no allowance set"}
           <//>
         </div>
-        <${Planner} entries=${onPlanner} year=${year} pick=${picked} />
-        <${PlannerKey} kinds=${KIND_LIST.filter((k) => k.key === L.GRANT_KIND)} waiting=${waiting.length > 0} pick />
+        <div class="lt-card"><${Planner} entries=${onPlanner} year=${year} pick=${picked} />
+        <${PlannerKey} kinds=${KIND_LIST.filter((k) => k.key === L.GRANT_KIND)} waiting=${waiting.length > 0} pick /></div>
         ${inYear.length > 0 && html`<div class="lt-list">
           ${inYear.map((e) => html`<div key=${e.id}>
             <${EntryRow} e=${e} />
@@ -2138,6 +2221,7 @@ function OverviewArea({ me }) {
   const [by, setBy] = useState("station");
   const [open, setOpen] = useState(null);
   const [logOpen, setLogOpen] = useState(false);
+  const [at, go] = useParts(["lt-members", "lt-groups", "lt-waiting"]);
   const load = async () => {
     setError("");
     try {
@@ -2153,7 +2237,7 @@ function OverviewArea({ me }) {
   }, []);
   const active = useMemo(() => (members || []).filter((m) => m.active), [members]);
   const stations = useMemo(() => unique(active.map((m) => String(m.station || "").trim())).sort(), [active]);
-  const years = useMemo(() => yearChoices([cy - 1, cy - 2, ...active.flatMap((m) => L.yearsFor(m).filter((y) => y <= cy))], year), [active, year]);
+  const years = useMemo(() => yearChoices([cy, cy - 1, cy - 2, ...active.flatMap((m) => L.yearsFor(m).filter((y) => y <= cy))], year), [active, year]);
   const stats = useMemo(() => L.leaveStats(active, year), [active, year]);
   const scope = station ? stats.filter((r) => String(r.m.station || "").trim() === station) : stats;
   const rows = L.sortStats(scope.filter((r) => L.matches(r.m, q)), sort.key, sort.dir);
@@ -2179,7 +2263,11 @@ function OverviewArea({ me }) {
         ]} />
       <//>
       <div class="lt-wrap lt-over">
-      <${Section} aria-label="Members">
+      <${Section} aria-label="Month by month">
+        <${SectionHead} title="Month by month" subtitle=${`Days taken in ${year}${station ? ` at ${station}` : ""}, in the month each spell starts`} right=${html`<${PlannerKey} />`} />
+        <${MonthChart} key=${year} members=${members && scope.map((r) => r.m)} year=${year} />
+      <//>
+      <${Section} id="lt-members" aria-label="Members">
         <${SectionHead} title=${`Leave taken in ${year}`} right=${html`<div class="lt-ov-actions">
           <button type="button" class="lt-link" onClick=${() => setLogOpen(true)}>Change log</button>
           <button type="button" class="lt-link" onClick=${download} disabled=${!rows.length}>Download as a spreadsheet</button>
@@ -2212,7 +2300,7 @@ function OverviewArea({ me }) {
         ${members == null
           ? !error && html`<${SkeletonRows} label="Loading members" />`
           : rows.length
-            ? html`<div class="lt-list" key=${year}>${rows.map((r, i) => html`<${OverviewRow} key=${r.m.emp_no} r=${r} pos=${i + 1} sortKey=${sort.key} onOpen=${() => setOpen(r.m.emp_no)} />`)}</div>`
+            ? html`<${GlideList} key=${year} order=${rows.map((r) => r.m.emp_no)}>${rows.map((r, i) => html`<${OverviewRow} key=${r.m.emp_no} r=${r} pos=${i + 1} sortKey=${sort.key} onOpen=${() => setOpen(r.m.emp_no)} />`)}<//>`
             : html`<div class="lt-empty">${q ? `No members match “${q}”.` : "No active members."}</div>`}
         ${members?.length > 0 && html`<p class="lt-note">
           ${plural(rows.length, "member")}, active only. Days taken in ${year}; a spell is one stretch of leave.
@@ -2220,7 +2308,7 @@ function OverviewArea({ me }) {
         </p>`}
       <//>
       <div class="lt-ov-pair">
-        <${Section}>
+        <${Section} id="lt-groups">
           <${SectionHead} title=${by === "rank" ? "By rank" : "By station"} subtitle=${`Days taken in ${year}`}
             right=${html`<${SegToggle} small label="Group by" value=${by} onChange=${setBy} options=${[{ v: "station", l: "Station" }, { v: "rank", l: "Rank" }]} />`} />
           ${groups.length
@@ -2240,7 +2328,7 @@ function OverviewArea({ me }) {
               <p class="lt-hint">Each: average days per member.</p>`
             : html`<div class="lt-empty">${members ? "Nothing to show." : html`<${Spinner} />`}</div>`}
         <//>
-        <${Section}>
+        <${Section} id="lt-waiting">
           <${SectionHead} title="Waiting for the leave officer" subtitle="Departmental leave the Assistant Superintendents have granted, not yet approved" />
           ${grants == null
             ? !error && html`<div class="lt-empty"><${Spinner} /></div>`
@@ -2251,8 +2339,37 @@ function OverviewArea({ me }) {
       </div>
       </div>
     </main>
+    <${Dock} label="On this page" items=${[
+      { id: "m", label: "Members", icon: html`<${PeopleIcon} size=${21} />`, on: at === "lt-members", onClick: () => go("lt-members") },
+      { id: "g", label: "Totals", icon: html`<${BarsIcon} size=${19} />`, on: at === "lt-groups", onClick: () => go("lt-groups") },
+      { id: "w", label: "Waiting", icon: html`<${InboxIcon} size=${21} />`, on: at === "lt-waiting", badge: grants?.length, onClick: () => go("lt-waiting") },
+    ]} />
     ${member && html`<${ViewSheet} member=${member} initialYear=${year} onClose=${() => setOpen(null)} />`}
     ${logOpen && html`<${LogDialog} onClose=${() => setLogOpen(false)} />`}`;
+}
+
+/* The Division's year as twelve columns, sick on departmental, to the same
+   scale. Point at or tap a month for its figures; it opens on the busiest. */
+function MonthChart({ members, year }) {
+  const months = useMemo(() => L.monthTotals(members, year), [members, year]);
+  const top = Math.max(...months.map((m) => m.total));
+  const [picked, setPicked] = useState(null);
+  const i = picked ?? Math.max(0, months.findIndex((m) => m.total === top));
+  const says = (m) => KIND_LIST.map((k) => `${L.fmtNum(m[k.key])} ${k.short.toLowerCase()}`).join(", ");
+  if (!members) return html`<div class="lt-months is-loading" aria-hidden="true" />`;
+  if (!top) return html`<div class="lt-empty">No leave recorded in ${year}.</div>`;
+  return html`<div class="lt-card lt-monthcard">
+    <p class="lt-monthsay"><b>${L.fmtNum(months[i].total)}</b><span>${daysWord(months[i].total)} in ${L.MONTH_NAMES[i]}
+      <small>${says(months[i])}${picked == null ? " · the busiest month" : ""}</small></span></p>
+    <div class="lt-months" role="group" aria-label=${`Days of leave by month, ${year}`}>
+      ${months.map((m, x) => html`<button key=${m.name} type="button" class=${x === i ? "is-on" : ""} aria-pressed=${x === i ? "true" : "false"}
+        aria-label=${`${L.MONTH_NAMES[x]}: ${says(m)}, ${L.fmtDays(m.total)} in all`} style=${{ "--i": x }}
+        onClick=${() => setPicked(x)} onPointerEnter=${(e) => e.pointerType === "mouse" && setPicked(x)}>
+        <span class="lt-month-bar">${KIND_LIST.map((k) => m[k.key] > 0 && html`<i key=${k.key} class=${k.cls} style=${{ height: `${(m[k.key] / top) * 100}%` }} />`)}</span>
+        <span class="lt-month-name">${m.name[0]}<span>${m.name.slice(1)}</span></span>
+      </button>`)}
+    </div>
+  </div>`;
 }
 
 function OverviewRow({ r, pos, sortKey, onOpen }) {
@@ -2261,7 +2378,7 @@ function OverviewRow({ r, pos, sortKey, onOpen }) {
   const spells = KIND_LIST.map((k) => r[k.key].spells && plural(r[k.key].spells, `${k.short.toLowerCase()} spell`)).filter(Boolean).join(", ");
   const cell = (key, v, cls) => html`<span class=${cx("lt-ocell", `is-c-${key}`, sortKey === key && "is-on", cls)}>${v}</span>`;
   const left = r[L.GRANT_KIND].left;
-  return html`<button type="button" class="lt-orow" onClick=${onOpen}>
+  return html`<button type="button" class="lt-orow" data-k=${m.emp_no} style=${{ "--i": Math.min(pos, 12) }} onClick=${onOpen}>
     <span class="lt-opos">${pos}</span>
     <span class="lt-ocell is-c-name">
       <span class="lt-member-name">${m.full_name}</span>
@@ -2290,7 +2407,7 @@ function ViewSheet({ member, initialYear, onClose }) {
   return html`<${Modal} sheet label=${member.full_name} maxWidth=${560} onClose=${onClose}>
     ${(close) => html`
       <${ModalHead} onClose=${close}>
-        <div class="lt-modal-title is-big">${member.full_name}</div>
+        <div class="lt-modal-title is-big"><${Split} text=${member.full_name} /></div>
         <div class="lt-meta">${meta}</div>
       <//>
       <${UpdatedLine} iso=${member.updated_at} />
@@ -2300,7 +2417,7 @@ function ViewSheet({ member, initialYear, onClose }) {
       </div>
       <div key=${year} class="lt-swap">
         <${Balances} sum=${sum} />
-        <${Planner} entries=${member.entries} year=${year} />
+        <div class="lt-card"><${Planner} entries=${member.entries} year=${year} /></div>
         ${sum.entries.length
           ? html`<div class="lt-list">${sum.entries.map((e) => html`<${FoldRow} key=${e.id}>
               <${EntryRow} e=${e} /><${EntryRemarks} rm=${rm} emp=${member.emp_no} e=${e} /><//>`)}</div>`

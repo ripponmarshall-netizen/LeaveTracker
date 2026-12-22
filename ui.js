@@ -102,7 +102,7 @@ export function SkeletonRows({ label = "Loading" }) {
 
 /* ----- toasts ----- */
 export function showToast(message, opts) {
-  window.dispatchEvent(new CustomEvent("lt-toast", { detail: { message, action: opts?.action || null } }));
+  window.dispatchEvent(new CustomEvent("lt-toast", { detail: { message, action: opts?.action || null, bad: !!opts?.bad } }));
 }
 export function ToastHost() {
   const [toast, setToast] = useState(null);
@@ -118,9 +118,11 @@ export function ToastHost() {
   useEffect(() => {
     const on = (e) => {
       const d = e.detail || {};
-      setToast({ id: Date.now(), message: String(d.message || ""), action: d.action });
+      const message = String(d.message || "");
+      setToast({ id: Date.now(), message, action: d.action, bad: d.bad });
       clearTimeout(timer.current);
-      timer.current = setTimeout(() => dismissRef.current(), d.action ? 6000 : 2400);
+      // Long enough to read: a long message stays longer.
+      timer.current = setTimeout(() => dismissRef.current(), Math.max(d.action ? 6000 : 2400, Math.min(9000, 900 + message.length * 60)));
     };
     window.addEventListener("lt-toast", on);
     return () => window.removeEventListener("lt-toast", on);
@@ -129,6 +131,7 @@ export function ToastHost() {
   // together with its message.
   return html`<div class="lt-toast-wrap" role="status" aria-live="polite">
     ${toast && html`<div key=${toast.id} class=${cx("lt-toast", toast.action && "has-action", toast.leaving && "is-leaving")}>
+      <i class=${cx("lt-toast-mark", toast.bad && "is-bad")} aria-hidden="true">${toast.bad ? "!" : html`<${CheckIcon} size=${13} />`}</i>
       <span>${toast.message}</span>
       ${toast.action && html`<button type="button" onClick=${() => { toast.action.onClick?.(); dismiss(); }}>${toast.action.label}</button>`}
     </div>`}
@@ -416,9 +419,100 @@ export const EyeOffIcon = ({ size = 20 }) =>
   svg(size, html`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /><path d="M4 4l16 16" />`);
 export const CheckIcon = ({ size = 12 }) => svg(size, html`<path d="M4.5 12.5l5 5L20 6.5" />`, 2.8);
 export const TrashIcon = ({ size = 18 }) => svg(size, html`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 14h10l1-14M9 7V3.5h6V7" />`);
-/* The app's mark (also the home-screen icon): a corner of the planner. One
-   square is one day; two days' sick leave and two days' departmental. */
-export const MarkIcon = ({ size = 24 }) => html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 22 22">
-  <g fill="currentColor" opacity=".3"><path d="M0 0h6v6H0zM8 0h6v6H8zM16 0h6v6h-6zM16 8h6v6h-6zM0 16h6v6H0z" /></g>
-  <path fill="var(--sick)" d="M0 8h14v6H0z" /><path fill="var(--dept)" d="M8 16h14v6H8z" />
+export const PlusIcon = ({ size = 20 }) => svg(size, html`<path d="M12 5v14M5 12h14" />`, 2.2);
+export const ArrowIcon = ({ size = 16 }) => svg(size, html`<path d="M7 17L17 7M8.5 7H17v8.5" />`, 2);
+export const PeopleIcon = ({ size = 20 }) =>
+  svg(size, html`<circle cx="9" cy="8" r="3.5" /><path d="M2.5 19.5c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14.6c1.9.8 3.1 2.5 3.5 4.9" />`);
+export const InboxIcon = ({ size = 20 }) => svg(size, html`<path d="M3.5 13.5L6 5h12l2.5 8.5V19h-17zM3.5 13.5H9c0 1.7 1.3 3 3 3s3-1.3 3-3h5.5" />`);
+export const ClockIcon = ({ size = 20 }) => svg(size, html`<circle cx="12" cy="12" r="8.5" /><path d="M12 7v5.3l3.5 2" />`);
+export const BarsIcon = ({ size = 20 }) => svg(size, html`<path d="M5 20v-6M12 20V4M19 20v-9" />`, 3);
+/* The two kinds of leave: a thermometer for sick, a calendar for departmental. */
+const KIND_PATHS = {
+  sick: () => html`<path d="M14 13.7V5.5a2.5 2.5 0 0 0-5 0v8.2a4.5 4.5 0 1 0 5 0z" /><path d="M11.5 10v7.5M17.5 6H20M17.5 9.5H20" />`,
+  departmental: () => html`<rect x="4" y="5.5" width="16" height="14.5" rx="3" /><path d="M4 10.5h16M8.5 3v4M15.5 3v4" />`,
+};
+export const KindIcon = ({ kind, size = 20 }) => svg(size, (KIND_PATHS[kind] || KIND_PATHS.departmental)());
+
+/* The circles from the app's icon: indigo, a ringed sun and coral. They grow
+   in with the page, then drift. Decoration only. */
+export function Orbs() {
+  return html`<div class="lt-orbs" aria-hidden="true"><i class="is-ring" /><i class="is-sun" /><i class="is-indigo" /><i class="is-coral" /></div>`;
+}
+
+/* A heading in two weights: light, with its last word (or `strong`) bold. */
+export function Split({ text, strong }) {
+  const t = String(text || ""), at = strong ? t.lastIndexOf(strong) : t.trimEnd().lastIndexOf(" ") + 1;
+  if (at <= 0) return html`<b>${t}</b>`;
+  return html`<span class="is-light">${t.slice(0, at)}</span><b>${t.slice(at)}</b>`;
+}
+
+/* Dock: on a phone, a floating bar with a screen's main actions in reach of
+   a thumb. Wide screens have them in view already (styles.css hides it).
+   items: { id, label, icon, onClick, badge?, main?, on? }. */
+export function Dock({ label, items }) {
+  return html`<nav class="lt-dock" aria-label=${label}>
+    ${items.map((x) => html`<button key=${x.id} type="button" class=${cx(x.main && "is-main", x.on && "is-on")} aria-label=${x.label}
+      aria-current=${x.on ? "true" : undefined} onClick=${x.onClick}>
+      ${x.icon}<span aria-hidden="true">${x.short || x.label}</span>
+      ${x.badge > 0 && html`<i key=${x.badge} class="lt-badge" aria-hidden="true">${x.badge}</i>`}
+    </button>`)}
+  </nav>`;
+}
+/* Which of a page's parts (element ids, in order) is being read, and a way
+   to go to one. For a Dock that moves around a long page. */
+export function useParts(ids) {
+  const [at, setAt] = useState(ids[0]);
+  useEffect(() => {
+    let raf = 0;
+    const look = () => {
+      raf = 0;
+      const root = document.documentElement;
+      const end = root.scrollHeight - window.innerHeight - window.scrollY < 4 && window.scrollY > 0;
+      const seen = ids.filter((id) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) < window.innerHeight * 0.4);
+      setAt(end ? ids[ids.length - 1] : seen[seen.length - 1] || ids[0]);
+    };
+    const on = () => (raf ||= requestAnimationFrame(look));
+    addEventListener("scroll", on, { passive: true });
+    return () => {
+      removeEventListener("scroll", on);
+      cancelAnimationFrame(raf);
+    };
+  }, [ids.join()]);
+  const go = (id) => document.getElementById(id)?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+  return [at, go];
+}
+
+/* useGlide — when a list is put in another order, its rows glide from where
+   they were instead of jumping. `order` says what order they're in (their
+   keys, joined); rows carry the same key as data-k. */
+export function useGlide(order) {
+  const ref = useRef(null);
+  const was = useRef(null);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (!list) return void (was.current = null);
+    const old = was.current, now = new Map();
+    const rows = [...list.children];
+    for (const el of rows) now.set(el.dataset.k, el.offsetTop);
+    was.current = now;
+    if (!old || prefersReducedMotion() || !list.animate) return;
+    const top = list.getBoundingClientRect().top, vh = window.innerHeight;
+    for (const el of rows) {
+      const to = now.get(el.dataset.k), from = old.get(el.dataset.k);
+      if (top + to > vh + 80 || top + to < -160) continue; // out of sight
+      if (from == null) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
+      else if (from !== to) {
+        const dy = Math.max(-vh, Math.min(vh, from - to));
+        el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(0.22, 0.9, 0.3, 1)" });
+      }
+    }
+  }, [order]);
+  return ref;
+}
+
+/* The app's mark (also the home-screen icon): the circles, on a tile. */
+export const MarkIcon = ({ size = 32 }) => html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 32 32">
+  <defs><clipPath id="lt-mark"><rect width="32" height="32" rx="10" /></clipPath></defs>
+  <g clip-path="url(#lt-mark)"><path fill="#ffe8d1" d="M0 0h32v32H0z" /><circle cx="23" cy="9" r="12.5" fill="#fff" /><circle cx="23" cy="9" r="8.5" fill="#fcd670" />
+  <circle cx="9.5" cy="15.5" r="5.5" fill="#4d4fbe" /><circle cx="19" cy="25" r="3.5" fill="#e4604f" /></g>
 </svg>`;

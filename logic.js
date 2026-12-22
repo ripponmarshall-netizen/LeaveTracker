@@ -195,6 +195,34 @@ export function plannerMonths(entries, year) {
     };
   });
 }
+/* What a member most wants to know: the leave they're on now ("now", with the
+   last day), or else the next one coming ("next", with how many days off it
+   is), or null. */
+export function nowOrNext(entries, today = todayISO()) {
+  const list = (entries || []).filter((e) => daysInclusive(e.start_date, e.end_date) > 0);
+  const on = list.filter((e) => e.start_date <= today && e.end_date >= today).sort((a, b) => (a.end_date < b.end_date ? 1 : -1))[0];
+  if (on) return { when: "now", e: on, inDays: 0 };
+  const next = list.filter((e) => e.start_date > today).sort((a, b) => (a.start_date < b.start_date ? -1 : 1))[0];
+  return next ? { when: "next", e: next, inDays: daysInclusive(today, next.start_date) - 1 } : null;
+}
+/* Leave that runs into `year` from the one before: on the planner, but
+   counted in the year it started. */
+export function carriedInto(entries, year) {
+  return (entries || []).filter((e) => yearOf(e.start_date) < +year && yearOf(e.end_date) >= +year);
+}
+/* Days of each kind month by month, across members. A spell counts in full
+   in the month it starts, as in the monthly spreadsheet. */
+export function monthTotals(members, year) {
+  const out = MONTHS.map((name) => ({ name, total: 0, ...Object.fromEntries(KIND_KEYS.map((k) => [k, 0])) }));
+  for (const m of members || [])
+    for (const e of m.entries || []) {
+      if (!KINDS[e.kind] || yearOf(e.start_date) !== +year) continue;
+      const row = out[+String(e.start_date).slice(5, 7) - 1];
+      row[e.kind] = roundHalf(row[e.kind] + (Number(e.days) || 0));
+      row.total = roundHalf(row.total + (Number(e.days) || 0));
+    }
+  return out;
+}
 /* "Monday 21 December", today in Jamaica. */
 export function fmtToday(now = new Date()) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" }).format(now).replace(",", "");
@@ -379,13 +407,17 @@ export function sortMembers(list, key = "roll", dir = 1, year = currentYear()) {
     .map((x) => x.m);
 }
 
-/* Members matching a search box: name, employment number, rank or station. */
+/* Members matching a search box: name, employment number, rank or station.
+   Every word has to be found somewhere ("brown antonio"), and a number can be
+   typed as the roll writes it ("ENO/5682", "JFB 14027"). */
 export function matches(member, q) {
   const s = String(q || "").trim().toLowerCase();
   if (!s) return true;
-  return [member.full_name, member.emp_no, member.rank, findRank(member.rank)?.name, member.station]
-    .filter(Boolean)
-    .some((v) => String(v).toLowerCase().includes(s));
+  const emp = String(member.emp_no || "").toLowerCase();
+  const squashed = s.replace(/[\s/-]+/g, "");
+  if (/^(jfb|eno)\d*$/.test(squashed) && emp.startsWith(squashed)) return true;
+  const hay = [member.full_name, emp, member.rank, findRank(member.rank)?.name, member.station].filter(Boolean).map((v) => String(v).toLowerCase());
+  return hay.some((v) => v.includes(s)) || s.split(/\s+/).every((w) => hay.some((v) => v.includes(w)));
 }
 
 /* ----- importing and exporting ----- */
