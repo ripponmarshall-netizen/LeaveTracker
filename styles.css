@@ -1229,6 +1229,22 @@ select.lt-input.is-small {
   outline: 2.5px solid var(--ink);
   outline-offset: 1px;
 }
+/* Choosing dates, a ring means chosen, so today is a dot under its number. */
+.lt-grid.is-picking > .lt-d {
+  border-radius: 14px;
+}
+.lt-grid.is-picking > .is-today > .lt-c {
+  box-shadow: none;
+}
+.lt-grid.is-picking > .is-today > .lt-c::after {
+  content: "";
+  position: absolute;
+  bottom: 5px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
 .lt-grid.has-focus > .is-on:not(.is-focus) {
   opacity: 0.35;
 }
