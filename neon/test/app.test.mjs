@@ -533,6 +533,10 @@ try {
   // Dates can be tapped on the calendar: the first day, then the last.
   await gs.locator(".lt-grid .lt-d").nth(9).click(); await gs.locator(".lt-grid .lt-d").nth(12).click();
   if ((await gs.getByLabel("Days counted").inputValue()) !== "4" || !(await gs.getByLabel("First day").inputValue()).endsWith("-10") || !(await gs.getByLabel("Last day").inputValue()).endsWith("-13")) throw new Error("UI grant sheet: tapping days didn't choose them");
+  // And on into next year, past December, with that year's balance.
+  while (!(await gs.locator(".lt-grid").getAttribute("aria-label")).startsWith(`January ${cy + 1}`)) await gs.getByRole("button", { name: "Month after" }).click();
+  await gs.locator(".lt-grid .lt-d").nth(4).click();
+  if ((await gs.getByLabel("First day").inputValue()) !== `${cy + 1}-01-05` || !(await gs.getByText(`Departmental leave in ${cy + 1}`).count())) throw new Error("UI grant sheet: next January can't be tapped");
   await gs.getByLabel("First day").fill(`${cy}-11-16`);
   await gs.getByLabel("Last day").fill(`${cy}-11-18`);
   if ((await gs.getByLabel("Days counted").inputValue()) !== "3") throw new Error("UI grant sheet: days not worked out from the dates");
