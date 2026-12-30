@@ -2132,6 +2132,12 @@ select.lt-input.is-small {
   text-align: center;
   animation: lt-badge 0.5s 0.6s var(--spring) backwards;
 }
+@media (max-width: 350px) {
+  .lt-dock button {
+    min-width: 68px;
+    padding: 0 6px;
+  }
+}
 #app:has(> .lt-dock) .lt-footer > .lt-wrap {
   padding-bottom: calc(104px + env(safe-area-inset-bottom));
 }
@@ -3187,6 +3193,7 @@ select.lt-input.is-small {
     animation-delay: 0s !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    transition-delay: 0s !important;
     transition-duration: 0.01ms !important;
   }
 }
