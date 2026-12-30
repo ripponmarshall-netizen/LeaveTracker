@@ -300,7 +300,8 @@ view.addEventListener("click", (ev) => {
 const personRow = (p, i) => { const s = sums(p, "s"), d = sums(p, "d"), cell = (b) => `<span class="fig k-${b.k} ${b.over ? "neg" : ""}"><span aria-hidden="true">${b.over ? "−" : ""}${num(Math.abs(b.left))}</span><span class="sr">${NAME[b.k]}: ${days(Math.abs(b.left))} ${b.over ? "over" : "left"}</span></span>`;
   return `<button class="person" data-emp="${p.emp}" data-key="${p.emp}"><i title="Place on the nominal roll">${p.no}</i><span><b>${esc(p.name)}</b><small>${p.rank} · ${p.station}</small></span>${cell(s)}${cell(d)}</button>`; };
 const totalTile = (k, label) => { const m = byMonth(), top = Math.max(1, ...m.map((x) => x[k])); return `<div class="tile sumt k-${k}"><span class="lab">${label}</span><span class="big" data-total="${k}">${digits(num(total(k)))}</span><div class="foot"><small>days taken</small><div class="tiny" data-tiny="${k}" aria-hidden="true">${m.map((x) => `<i style="height:${(x[k] / top) * 100}%"></i>`).join("")}</div></div></div>`; };
-const awayHtml = (d) => { const a = awayOn(d); return a.length ? `<ul class="awaylist">${a.slice(0, 5).map(({ p, e }) => `<li class="k-${e.k}"><i></i><span><b>${esc(p.name)}</b><span class="sr">, ${NAME[e.k].toLowerCase()} leave</span></span><small>back ${long(add(e.b, 1))}</small></li>`).join("")}${a.length > 5 ? `<li>and ${a.length - 5} more</li>` : ""}</ul>` : '<ul class="awaylist"><li>Nobody is on leave</li></ul>'; };
+const awayHtml = (d) => { const a = awayOn(d); return a.length ? `<ul class="awaylist">${a.map(({ p, e }) => `<li class="k-${e.k}"><i></i><span><b>${esc(p.name)}</b><span class="sr">, ${NAME[e.k].toLowerCase()} leave</span></span><small>back ${long(add(e.b, 1))}</small></li>`).join("")}</ul>` : ""; };
+const awayLine = (d) => { const a = awayOn(d); return `<button class="tile awayline" data-away="${d}" ${a.length ? "" : "disabled"}><span><b>${awayTitle(d)}</b><small>${a.length ? a.map(({ p }) => esc(p.name.replace(/^(\w)\S*/, "$1."))).join(", ") : "Everyone is off leave"}</small></span>${a.length ? I.open : ""}</button>`; };
 const awayTitle = (d) => { const n = awayOn(d).length; return `${n || "Nobody"} away ${d === TODAY ? "today" : `on ${long(d)}`}`; };
 
 function grantHtml(g, open) {
@@ -318,13 +319,14 @@ const waitingWord = () => (grants.length ? `<span>To approve</span> ${grants.len
 function officerScreen() {
   view.innerHTML = `${titleHtml("Leave records", "Signed in as the leave officer")}
     ${stripHtml((d) => { const a = awayOn(d); return `<button class="day away${d === TODAY ? " now" : ""}" data-d="${d}" aria-pressed="${d === TODAY}" aria-label="${long(d)}, ${a.length} away"><small>${WD[wd(d)]}</small><span class="c">${dom(d)}</span><span class="who">${a.slice(0, 4).map(({ e }) => `<i class="k-${e.k}"></i>`).join("")}</span></button>`; })}
-    <section style="margin-top:8px"><div class="head"><h2 class="swap" id="awayt">${awayTitle(TODAY)}</h2></div><div><div class="swap" id="awayl">${awayHtml(TODAY)}</div></div></section>
-    <section class="panelblue" id="approvals"><div class="head"><h2 id="wt">${waitingWord()}</h2></div><div id="grants">${grants.map((g, i) => grantHtml(g, !i)).join("") || '<p class="done">Nothing is waiting.</p>'}</div></section>
+    <div class="swap" id="away" style="margin-top:10px">${awayLine(TODAY)}</div>
+    <section class="panelblue" id="approvals" style="margin-top:14px"><div class="head"><h2 id="wt">${waitingWord()}</h2></div><div id="grants">${grants.map((g, i) => grantHtml(g, !i)).join("") || '<p class="done">Nothing is waiting.</p>'}</div></section>
     <div class="two">${totalTile("s", "Sick")}${totalTile("d", "Departmental")}</div>
     <section id="members"><div class="head"><h2>Members</h2><div class="key" style="margin:0"><span class="k-s"><i></i>Sick left</span><span class="k-d"><i></i>Dept. left</span></div></div>
       <label class="find">${I.find}<span class="sr">Search members</span><input id="q" type="search" placeholder="Name, number, rank or station" autocomplete="off"></label>
       <div class="list" id="people"></div></section>`;
-  wireStrip(view, (d) => { swap($("#awayt"), awayTitle(d)); swap($("#awayl"), awayHtml(d)); });
+  wireStrip(view, (d) => swap($("#away"), awayLine(d)));
+  $("#away").addEventListener("click", (ev) => { const b = ev.target.closest("[data-away]"); if (b) openSheet(`<h2><span>${long(b.dataset.away)}</span></h2><p class="meta">${awayTitle(b.dataset.away)}</p>`, awayHtml(b.dataset.away), b); });
   const list = () => { const words = $("#q").value.toLowerCase().split(/\s+/).filter(Boolean), found = people.filter((p) => words.every((w) => `${p.name} ${p.emp} ${p.rank} ${p.station}`.toLowerCase().includes(w)));
     $("#people").innerHTML = found.map(personRow).join("") || '<p class="done">No members match that.</p>'; };
   list();

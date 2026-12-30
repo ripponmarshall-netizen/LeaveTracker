@@ -69,7 +69,7 @@ for (const [name, br] of [["webkit", wk], ["chromium", cr]]) if (name === PART) 
   for (const role of ["member", "officer", "supt"]) {
     await p.goto(URL_ + "#" + role); await p.reload(); await pause(p, 1600);
     await shot(role);
-    if (name === "webkit") { await p.addStyleTag({ content: "#strip{display:none}" }); await pause(p, 200); await shot("clean-" + role); await p.reload(); await pause(p, 1300); }
+    if (name === "webkit") { await p.addStyleTag({ content: "#strip{display:none}" }); await pause(p, 1500); await shot("clean-" + role); await p.reload(); await pause(p, 1300); }
     if (name === "webkit") await shot(role + "-full", { fullPage: true });
     await p.evaluate(axe);
     const v = await p.evaluate(async () => (await axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag22aa"] })).violations.map((v) => v.id + ": " + v.nodes.slice(0, 4).map((n) => n.target + " " + (n.any[0]?.message || "").slice(0, 130)).join(" | ")));
@@ -82,7 +82,7 @@ for (const [name, br] of [["webkit", wk], ["chromium", cr]]) if (name === PART) 
     await p.locator('.yr[data-m="3"]').click(); await pause(p, 170); await shot("morph-2"); await pause(p, 600); await shot("april");
     await p.evaluate(() => scrollTo(0, 0)); await p.locator('.sun[data-kind="d"]').click(); await pause(p, 1200); await shot("sun-open"); await p.keyboard.press("Escape"); await pause(p, 400);
     await p.goto(URL_ + "#officer"); await p.reload(); await pause(p, 1300);
-    await p.locator("#approvals").scrollIntoViewIfNeeded(); await p.evaluate(() => document.querySelector("#approvals").scrollIntoView()); await shot("approve-0");
+    await p.locator('.day[data-d="2026-09-18"]').click(); await pause(p, 500); await p.locator("[data-away]").click(); await pause(p, 700); await shot("away"); await p.keyboard.press("Escape"); await pause(p, 400); await p.locator("#approvals").scrollIntoViewIfNeeded(); await p.evaluate(() => document.querySelector("#approvals").scrollIntoView()); await shot("approve-0");
     await p.locator("[data-yes]").first().click(); await pause(p, 160); await shot("approve-1"); await pause(p, 750); await shot("approve-2"); await pause(p, 2200); await shot("approve-3");
     say(scheme, "after approving:", await p.locator("#wt").innerText(), "| total", await p.locator('[data-total="d"]').innerText(), "| Damion", await p.locator('[data-emp="JFB19015"]').innerText());
     await p.locator('[data-emp="JFB19015"]').click(); await pause(p, 1300); await shot("sheet");

@@ -218,6 +218,8 @@ h1 span { font-weight: 350 }
 .awaylist li { display: flex; align-items: center; gap: 12px; min-height: 46px } .awaylist li + li { border-top: 1.5px solid var(--line) }
 .awaylist i { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--k) } .awaylist span { flex: 1 } .awaylist small { font-size: 14.5px; color: var(--muted) }
 
+.awayline { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 13px 18px; border-radius: 24px } .awayline > span { flex: 1 } .awayline b { display: block; font-size: 18px; line-height: 1.25 } .awayline small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; color: var(--muted) } .awayline svg { flex: none }
+
 /* totals and the year in columns */
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px }
 .sumt { display: flex; flex-direction: column; justify-content: space-between; min-height: 146px } .sumt .lab { font-size: 15px; font-weight: 700 }
