@@ -2413,7 +2413,7 @@ function GrantSheet({ member, onClose, onSent }) {
         <//>
         <div role="status">
           <${Balance} b=${{ ...b, kind: L.GRANT_KIND }} wide title=${`Departmental leave in ${year}`} waiting=${b.waiting}>
-            <b>${L.fmtNum(b.taken)}</b> taken${b.waiting ? html`, <b>${L.fmtNum(b.waiting)}</b> waiting for approval` : ""}${b.allowed != null ? "" : ", no allowance set"}
+            ${b.allowed == null ? "No allowance set" : html`<b>${L.fmtNum(b.taken)}</b> taken`}${b.waiting ? html`, <b>${L.fmtNum(b.waiting)}</b> waiting for approval` : ""}
           <//>
         </div>
         <div class="lt-card"><${Calendar} key=${shownYear} entries=${onPlanner} year=${shownYear} pick=${picked} onDay=${tapDay}
