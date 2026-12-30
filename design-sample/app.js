@@ -326,7 +326,7 @@ function officerScreen() {
       <label class="find">${I.find}<span class="sr">Search members</span><input id="q" type="search" placeholder="Name, number, rank or station" autocomplete="off"></label>
       <div class="list" id="people"></div></section>`;
   wireStrip(view, (d) => swap($("#away"), awayLine(d)));
-  $("#away").addEventListener("click", (ev) => { const b = ev.target.closest("[data-away]"); if (b) openSheet(`<h2><span>${long(b.dataset.away)}</span></h2><p class="meta">${awayTitle(b.dataset.away)}</p>`, awayHtml(b.dataset.away), b); });
+  $("#away").addEventListener("click", (ev) => { const b = ev.target.closest("[data-away]"); if (b) openSheet(`<h2><span>${long(b.dataset.away)}</span></h2><p class="meta">${awayOn(b.dataset.away).length} away</p>`, awayHtml(b.dataset.away), b); });
   const list = () => { const words = $("#q").value.toLowerCase().split(/\s+/).filter(Boolean), found = people.filter((p) => words.every((w) => `${p.name} ${p.emp} ${p.rank} ${p.station}`.toLowerCase().includes(w)));
     $("#people").innerHTML = found.map(personRow).join("") || '<p class="done">No members match that.</p>'; };
   list();
