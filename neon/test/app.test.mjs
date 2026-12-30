@@ -537,8 +537,8 @@ try {
   // on, and each day says its date.
   if ((await gs.locator(".lt-grid button[tabindex='0']").count()) !== 1) throw new Error("UI grant sheet: the calendar isn't one tab stop");
   await gs.locator(".lt-grid button[tabindex='0']").focus();
-  for (const key of ["ArrowDown", "ArrowRight", "Enter"]) await phone.keyboard.press(key);
-  if (!(await gs.getByLabel("First day").inputValue()).endsWith("-18") || !(await gs.locator(".lt-grid button[aria-pressed='true']").first().getAttribute("aria-label")).includes(" 18 ")) throw new Error("UI grant sheet: the arrow keys and Enter didn't choose a day");
+  for (const key of ["ArrowDown", "ArrowRight", "Enter", "ArrowRight", "Enter"]) await phone.keyboard.press(key);
+  if (!(await gs.getByLabel("First day").inputValue()).endsWith("-18") || !(await gs.getByLabel("Last day").inputValue()).endsWith("-19") || !(await gs.locator(".lt-grid button[aria-pressed='true']").first().getAttribute("aria-label")).includes(" 18 ")) throw new Error("UI grant sheet: the arrow keys and Enter didn't choose the days");
   // And on into next year, past December, with that year's balance.
   while (!(await gs.locator(".lt-grid").getAttribute("aria-label")).startsWith(`January ${cy + 1}`)) await gs.getByRole("button", { name: "Month after" }).click();
   await gs.locator(".lt-grid .lt-d").nth(4).click();
