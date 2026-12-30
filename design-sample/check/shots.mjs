@@ -9,28 +9,31 @@ import vm from "node:vm";
 const { chromium, webkit } = createRequire(import.meta.url)("playwright");
 const axe = await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".json": "application/json", ".png": "image/png" };
-const root = process.cwd();
+const root = process.cwd(), PART = process.argv[2]; // before | webkit | chromium | widths | reduce
+const PORT = 8100 + ["before", "webkit", "chromium", "widths", "reduce"].indexOf(PART);
 const server = http.createServer(async (q, r) => {
   let f = decodeURIComponent(new URL(q.url, "http://x").pathname);
   if (f.endsWith("/")) f += "index.html";
   if (f === "/config.js") return r.writeHead(200, { "content-type": "text/javascript" }).end('window.LT_CONFIG={api:"",contact:"the Divisional leave officer"}');
   try { const b = await readFile(path.join(root, path.normalize(f))); r.writeHead(200, { "content-type": TYPES[path.extname(f)] || "text/plain" }).end(b); } catch { r.writeHead(404).end(); }
-}).listen(8123);
+}).listen(PORT);
 await mkdir("shots", { recursive: true });
 const box = { window: {} };
 vm.runInNewContext(await readFile("design-sample/sample-data.js", "utf8"), box);
 const S = box.window.SAMPLE, log = [];
 const say = (...x) => { console.log(...x); log.push(x.join(" ")); };
 const pause = (p, ms) => p.waitForTimeout(ms);
+process.on("unhandledRejection", async (e) => { await writeFile(`shots/log-${PART}.txt`, log.join("\n") + "\nSTOPPED " + (e?.stack || e)); process.exit(1); });
+process.on("uncaughtException", async (e) => { await writeFile(`shots/log-${PART}.txt`, log.join("\n") + "\nSTOPPED " + (e?.stack || e)); process.exit(1); });
 const base = { viewport: { width: 402, height: 874 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, timezoneId: "America/Jamaica", locale: "en-GB" };
 
 /* ---- before: v4.0's demo with the same people */
-const cr = await chromium.launch();
+const cr = ["before", "chromium"].includes(PART) && await chromium.launch();
 const KIND = { s: "sick", d: "departmental" };
 const members = S.members.map((m) => ({ uid: "u" + m.no, emp_no: m.emp, full_name: m.name, rank: m.rank, station: m.station, roll_order: m.no, active: true, updated_at: m.upd + ":00-05:00",
   entitlements: [{ year: 2026, sick_days: m.sick, dept_days: m.dept }], entries: m.e.map(([k, a, b, days, cert, note], i) => ({ id: m.emp + i, kind: KIND[k], start_date: a, end_date: b, days, certified: !!cert, note: note || "" })) }));
 const grants = S.grants.map((g) => ({ id: g.id, emp_no: g.emp, start_date: g.a, end_date: g.b, days: g.days, note: g.note, granted_at: "2026-09-14T14:00:00-05:00", granted_email: "asp@demo", granted_name: g.by, status: "pending", kind: "departmental", decided_by: "", decided_at: null, reason: "" }));
-for (const scheme of ["light", "dark"]) {
+if (PART === "before") for (const scheme of ["light", "dark"]) {
   const open = async (role) => {
     const c = await cr.newContext({ ...base, colorScheme: scheme });
     const p = await c.newPage();
@@ -41,12 +44,12 @@ for (const scheme of ["light", "dark"]) {
       addEventListener("DOMContentLoaded", () => { const s = document.createElement("style"); s.textContent = ".lt-banner{display:none!important}"; document.head.append(s); });
     }, [members, grants, role]);
     p.on("pageerror", (e) => say("before error", e.message));
-    await p.goto("http://localhost:8123/" + (role ? "#admin" : ""));
+    await p.goto(`http://localhost:${PORT}/` + (role ? "#admin" : ""));
     await pause(p, 1500);
     return p;
   };
   let p = await open("");
-  await p.locator("input.lt-empno").fill("12034"); await p.keyboard.press("Enter"); await pause(p, 2500);
+  await p.locator("#emp").fill("12034"); await p.keyboard.press("Enter"); await pause(p, 2500);
   await p.screenshot({ path: `shots/before-member-${scheme}.png` }); await p.screenshot({ path: `shots/before-member-${scheme}-full.png`, fullPage: true }); await p.context().close();
   p = await open("officer"); await pause(p, 1500);
   await p.screenshot({ path: `shots/before-officer-${scheme}.png` });
@@ -56,10 +59,10 @@ for (const scheme of ["light", "dark"]) {
 }
 
 /* ---- after: the sample, in Safari's engine and Chromium */
-const URL_ = "http://localhost:8123/design-sample/";
+const URL_ = `http://localhost:${PORT}/design-sample/`;
 const watch = (p, tag) => { p.on("pageerror", (e) => say("ERROR", tag, e.message)); p.on("console", (m) => m.type() === "error" && say("CONSOLE", tag, m.text())); };
-const wk = await webkit.launch();
-for (const [name, br] of [["webkit", wk], ["chromium", cr]]) for (const scheme of ["light", "dark"]) {
+const wk = ["webkit", "widths", "reduce"].includes(PART) && await webkit.launch();
+for (const [name, br] of [["webkit", wk], ["chromium", cr]]) if (name === PART) for (const scheme of ["light", "dark"]) {
   const c = await br.newContext({ ...base, colorScheme: scheme }), p = await c.newPage();
   watch(p, name + " " + scheme);
   const shot = (n, o) => p.screenshot({ path: `shots/after-${n}-${scheme}${name === "webkit" ? "" : "-cr"}.png`, ...o });
@@ -92,7 +95,7 @@ for (const [name, br] of [["webkit", wk], ["chromium", cr]]) for (const scheme o
   await c.close();
 }
 /* widths, small targets, and Reduce Motion */
-for (const w of [360, 375, 402, 430, 720, 1280]) {
+if (PART === "widths") for (const w of [360, 375, 402, 430, 720, 1280]) {
   const c = await wk.newContext({ ...base, viewport: { width: w, height: 800 }, isMobile: w < 700 }), p = await c.newPage(); watch(p, "w" + w);
   for (const role of ["member", "officer", "supt"]) {
     await p.goto(URL_ + "#" + role); await p.reload(); await pause(p, 1200);
@@ -104,7 +107,7 @@ for (const w of [360, 375, 402, 430, 720, 1280]) {
   }
   await c.close();
 }
-{
+if (PART === "reduce") {
   const c = await wk.newContext({ ...base, reducedMotion: "reduce" }), p = await c.newPage(); watch(p, "reduce");
   const running = () => p.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length);
   for (const role of ["member", "officer", "supt"]) { await p.goto(URL_ + "#" + role); await p.reload(); await pause(p, 120); say("reduce motion", role, "running:", await running()); await p.screenshot({ path: `shots/reduce-${role}.png` }); }
@@ -112,5 +115,6 @@ for (const w of [360, 375, 402, 430, 720, 1280]) {
   await p.goto(URL_ + "#member"); await p.reload(); await p.locator('.mode [data-v="y"]').click(); say("reduce morph running:", await running());
   await p.locator('.sun[data-kind="s"]').click(); say("reduce sheet running:", await running()); await p.screenshot({ path: "shots/reduce-sheet.png" });
 }
-await writeFile("shots/log.txt", log.join("\n"));
-await cr.close(); await wk.close(); server.close();
+await writeFile(`shots/log-${PART}.txt`, log.join("\n") + "\n");
+await Promise.all([cr && cr.close(), wk && wk.close()]); server.close();
+process.exit(0);

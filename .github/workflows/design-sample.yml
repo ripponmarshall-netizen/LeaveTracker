@@ -5,7 +5,7 @@ on:
     branches: [claude/leave-tracker-new-look]
     paths: ["design-sample/**", ".github/workflows/design-sample.yml"]
 permissions:
-  contents: read
+  contents: write # only to put the pictures on their own branch
 jobs:
   shots:
     runs-on: ubuntu-latest
@@ -17,9 +17,13 @@ jobs:
       - run: |
           npm i --no-save --no-audit --no-fund --no-package-lock playwright@1.65.2 axe-core@4
           npx playwright install --with-deps chromium webkit
-      - run: node design-sample/check/shots.mjs
-      - uses: actions/upload-artifact@v4
+      - run: |
+          for part in before webkit chromium widths reduce; do timeout 240 node design-sample/check/shots.mjs $part & done
+          wait
+      - name: Put the pictures on their own branch
         if: always()
-        with:
-          name: shots
-          path: shots/
+        run: |
+          cd shots && echo "$GITHUB_SHA" > sha.txt
+          git init -q -b pictures && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures of the design sample"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" pictures:refs/heads/claude/leave-tracker-new-look-pictures
