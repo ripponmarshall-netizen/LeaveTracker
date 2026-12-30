@@ -216,8 +216,8 @@ export function addDays(iso, n) {
   return d ? toISO(new Date(+d + n * 864e5)) : "";
 }
 /* Every date from one to another, both included. */
-export function datesIn(start, end) {
-  return Array.from({ length: daysInclusive(start, end) }, (_, i) => addDays(start, i));
+export function datesIn(start, end, most = Infinity) {
+  return Array.from({ length: Math.min(daysInclusive(start, end), most) }, (_, i) => addDays(start, i));
 }
 /* 0 for Monday to 6 for Sunday, as a calendar's columns run here. */
 export const weekColumn = (iso) => (parseDate(iso).getUTCDay() + 6) % 7;
