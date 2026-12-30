@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en-JM">
+<head>
+<meta charset="utf-8">
+<title>Leave Tracker new look</title>
+<meta name="claude:search" content="A tap-through design sample of a staff leave tracking app on a phone, with made-up people. Switch between a member's record, the leave officer's home and the Superintendent's overview, in light or dark. White tiles, half-suns that sink as leave is used, round-day calendars, striped days waiting for approval. Also known as a UI prototype or mock-up.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="strip">
+  <p><b>Sample.</b> Made-up people, as of 16 Sept 2026</p>
+  <div class="row">
+    <div class="tabs" id="roles" role="group" aria-label="Whose screen">
+      <span class="pill" aria-hidden="true"></span>
+      <button data-role="member" aria-pressed="true">Member</button>
+      <button data-role="officer" aria-pressed="false">Leave officer</button>
+      <button data-role="supt" aria-pressed="false">Supt.</button>
+    </div>
+    <button class="round" id="theme" aria-label="Switch between light and dark"></button>
+  </div>
+</header>
+<main id="view"></main>
+<nav id="dock" aria-label="Main actions" hidden></nav>
+<div id="sheet" data-state="closed">
+  <div class="overlay"></div>
+  <div class="panel" role="dialog" aria-modal="true" aria-label="Details" tabindex="-1"></div>
+</div>
+<div id="toast" role="status"></div>
+<script src="sample-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
