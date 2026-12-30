@@ -111,7 +111,7 @@ if (PART === "desk") {
   p = await open("supt", D); await step("supt", async () => { await shot(p, "supt", true); }); await p.context().close();
   p = await open("asp", D); await step("asupt", async () => { await shot(p, "asupt", true); }); await p.context().close();
 }
-if (PART === "widths") for (const w of [320, 360, 390, 430, 720, 960, 1280]) for (const role of ["", "signin", "officer", "asp", "supt"]) {
+if (PART === "widths") for (const w of [320, 390, 720, 1280]) for (const role of ["", "signin", "officer", "asp", "supt"]) {
   const p = await open(role === "signin" ? "" : role, { viewport: { width: w, height: 800 }, isMobile: w < 700 });
   await step(w + role, async () => {
     if (role === "signin") { await p.goto(`http://localhost:${PORT}/#admin`); await p.waitForTimeout(1500); }

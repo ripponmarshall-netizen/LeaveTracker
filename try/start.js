@@ -1,0 +1,3 @@
+for (const k of ["localStorage", "sessionStorage"]) { try { window[k].setItem("lt:try", "1"); window[k].removeItem("lt:try"); } catch { const m = new Map(); Object.defineProperty(window, k, { value: { getItem: (x) => m.get(x) ?? null, setItem: (x, v) => m.set(x, String(v)), removeItem: (x) => m.delete(x) } }); } }
+window.LT_CONFIG = { api: "", contact: "the Divisional leave officer" };
+try { let t = localStorage.getItem("lt:theme") || "auto"; if (t === "auto") t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; document.documentElement.setAttribute("data-theme", t); } catch {}
