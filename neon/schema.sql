@@ -111,8 +111,8 @@ alter table members add column if not exists roll_order int check (roll_order be
 --   officer  the leave officer: keeps the records
 --   asupt    an Assistant Superintendent: grants departmental leave, which
 --            waits for the leave officer to approve it (leave_requests)
---   supt     the Superintendent: sees everything, changes nothing (but can
---            add remarks, v2.8)
+--   supt     the Superintendent: sees everything, can add remarks (v2.8), and
+--            grants departmental leave the same way as an asupt (v4.1)
 -- There's no default, so an account added without a role is refused rather
 -- than made a leave officer. `name` is how the app shows them
 -- ("Asst. Supt. E. Brown"). The API adds all this to an older database itself.
@@ -121,8 +121,8 @@ alter table officers add column if not exists role text not null default 'office
 alter table officers alter column role drop default;
 alter table officers add column if not exists name text check (length(name) <= 80);
 
--- Departmental leave granted by an Assistant Superintendent. It waits here
--- until the leave officer approves it (it then becomes a leave entry,
+-- Departmental leave granted by an Assistant Superintendent or the
+-- Superintendent. It waits here until the leave officer approves it (it then becomes a leave entry,
 -- entry_id) or doesn't (reason). Withdrawn: taken back by whoever granted
 -- it. Nothing here is on a member's record until it's approved.
 create table if not exists leave_requests (

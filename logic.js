@@ -680,7 +680,8 @@ export const logText = {
     );
     return parts.length ? `Rank allowances: ${parts.join("; ")}` : "";
   },
-  /* Leave granted by an Assistant Superintendent, and what became of it. */
+  /* Leave granted by an Assistant Superintendent or the Superintendent, and
+     what became of it. */
   grantSent(e) {
     return `Granted ${lower1(leaveText(e))}, for the leave officer to approve`;
   },
@@ -709,10 +710,10 @@ const REMARK_LOG = 200;
 const remarkWhere = (on, grant) => (!on ? "" : grant ? ` on the grant of ${lower1(leaveText(on))}` : ` on ${lower1(leaveText(on))}`);
 
 /* ----- who signs in -----
-   The leave officer keeps the records. Assistant Superintendents grant
-   departmental leave, which waits for the leave officer to approve it
-   before it goes on a member's record. The Superintendent sees everything
-   and changes nothing. Ids are what the database's officers.role holds. */
+   The leave officer keeps the records. Assistant Superintendents and the
+   Superintendent (v4.1) grant departmental leave, which waits for the leave
+   officer to approve it before it goes on a member's record. The
+   Superintendent sees everything too. Ids are what the database's officers.role holds. */
 export const ROLES = {
   officer: { label: "Leave officer" },
   asupt: { label: "Assistant Superintendent" },
@@ -721,6 +722,8 @@ export const ROLES = {
 export const ROLE_KEYS = Object.keys(ROLES);
 /* Only departmental leave is granted this way. */
 export const GRANT_KIND = "departmental";
+/* Who may grant it. Approving is the leave officer's alone. */
+export const canGrant = (role) => role === "asupt" || role === "supt";
 export const GRANT_STATUS = {
   pending: { label: "Waiting", cls: "is-pending" },
   approved: { label: "Approved", cls: "is-approved" },

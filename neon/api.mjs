@@ -13,7 +13,9 @@
      /asupt/*    Assistant Superintendents: grant departmental leave, which
                  waits for the leave officer; they see departmental leave
                  only, never sick leave or notes
-     /supt/*     the Superintendent: reads everything, changes nothing
+     /supt/*     the Superintendent: reads everything, and (v4.1) grants
+                 departmental leave the same way. Only the leave officer
+                 puts leave on a record or approves a grant
    Staff remarks (v2.8) are the one thing everyone signed in can add: the
    leave officer and the Superintendent anywhere, an Assistant
    Superintendent on their own grants. They're never in the public lookup.
@@ -30,7 +32,7 @@ import { attachDatabasePool } from "@neon/functions";
 import { normaliseEmpNo, isValidEmpNo, checkEntry, checkRankTable, KINDS, KIND_KEYS, roundHalf, logText, rollOrNull, isValidRoll, ROLL_MAX, ROLE_KEYS, GRANT_KIND, checkPassword,
   cleanRemark, checkRemark, canRemark, remarkFromBackup } from "../logic.js";
 
-export const VERSION = "4.0";
+export const VERSION = "4.1";
 
 // Dates stay as "2026-03-05", not JS Dates; numeric columns come back as numbers.
 pg.types.setTypeParser(1082, (v) => v);
@@ -614,8 +616,9 @@ async function readLog(c) {
 app.get("/officer/log", readLog);
 
 /* ---------------------------------------------------- granted leave */
-/* Departmental leave an Assistant Superintendent has granted. It's not on
-   the member's record until the leave officer approves it. */
+/* Departmental leave an Assistant Superintendent or the Superintendent has
+   granted. It's not on the member's record until the leave officer
+   approves it. */
 const REMARK_COLS = `id::int as id, emp_no, entry_id, request_id::int as request_id, body, author_email,
   coalesce(author_name, author_email) as author_name, author_role, created_at, restored_at`;
 const GRANT_SQL = `
@@ -662,12 +665,13 @@ app.get("/asupt/members", async (c) => {
     from members m where m.active order by m.roll_order nulls last, m.full_name`);
   return c.json({ members: rows });
 });
-// Their own grants, newest first.
-app.get("/asupt/requests", async (c) => {
+/* Granting: an Assistant Superintendent and the Superintendent alike, each
+   under their own role. Their own grants, newest first. */
+async function ownGrants(c) {
   const { rows } = await pool.query(`${GRANT_SQL} where r.granted_by = $1 order by r.granted_at desc, r.id desc limit 200`, [c.get("user").id]);
   return c.json({ grants: rows });
-});
-app.post("/asupt/requests", async (c) => {
+}
+async function sendGrant(c) {
   const body = await c.req.json();
   if (body?.kind != null && body.kind !== GRANT_KIND) throw bad("Only departmental leave is granted here.");
   const emp = empNo(body?.emp_no);
@@ -684,9 +688,9 @@ app.post("/asupt/requests", async (c) => {
     return r.id;
   });
   return c.json({ id });
-});
+}
 // Take back one of their own, while it's still waiting.
-app.delete("/asupt/requests/:id", async (c) => {
+async function withdrawGrant(c) {
   const u = c.get("user");
   await tx(async (t) => {
     const r = await lockGrant(t, grantId(c.req.param("id")), "and granted_by = $2", [u.id]);
@@ -695,7 +699,13 @@ app.delete("/asupt/requests/:id", async (c) => {
     await logChange(t, u.email, m, "grant.withdraw", logText.grantWithdrawn(r));
   });
   return c.json({ ok: true });
-});
+}
+app.get("/asupt/requests", ownGrants);
+app.get("/supt/requests/mine", ownGrants);
+for (const base of ["/asupt", "/supt"]) {
+  app.post(`${base}/requests`, sendGrant);
+  app.delete(`${base}/requests/:id`, withdrawGrant);
+}
 
 /* The leave officer: what's waiting (or decided), and the decision. */
 app.get("/officer/requests", async (c) => c.json({ grants: await grants(c.req.query("status")) }));
@@ -720,7 +730,7 @@ app.post("/officer/requests/:id/approve", async (c) => {
 app.post("/officer/requests/:id/reject", async (c) => {
   const body = await c.req.json();
   const reason = text(body?.reason, 500, "The reason");
-  if (!reason) throw bad("Say why, so the Assistant Superintendent knows.");
+  if (!reason) throw bad("Say why, so whoever granted it knows.");
   const who = c.get("officer");
   await tx(async (t) => {
     const r = await lockGrant(t, grantId(c.req.param("id")));
@@ -731,7 +741,7 @@ app.post("/officer/requests/:id/reject", async (c) => {
   return c.json({ ok: true });
 });
 
-/* The Superintendent: everything the leave officer sees, read only. */
+/* The Superintendent: everything the leave officer sees, to read. */
 app.get("/supt/members", async (c) => {
   const { rows } = await pool.query(`${MEMBER_SQL} order by m.roll_order nulls last, m.full_name`);
   return c.json({ members: rows });

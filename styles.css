@@ -1497,8 +1497,20 @@ select.lt-input.is-small {
 .lt-tools button:disabled {
   color: var(--muted);
 }
-.lt-admin-side .in-dock {
+:is(.lt-admin-side, .lt-ov-actions) .in-dock {
   display: none;
+}
+.lt-own {
+  padding-top: 20px;
+}
+.lt-picker {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+.lt-picker .lt-search .lt-input,
+.lt-picker .lt-member {
+  background-color: var(--bg);
 }
 .lt-approvals {
   display: flex;
@@ -2362,6 +2374,9 @@ select.lt-input.is-small {
   }
   .lt-admin-side .lt-btn.in-dock {
     display: flex;
+  }
+  .lt-ov-actions .lt-btn.in-dock {
+    display: inline-flex;
   }
   .lt-tools .in-dock {
     display: block;

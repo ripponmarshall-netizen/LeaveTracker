@@ -4,7 +4,7 @@
    Without it the app runs a demo on this device only (made-up members, kept
    in localStorage), so it can be tried before Neon is set up. */
 import { normaliseEmpNo, isValidEmpNo, KINDS, KIND_KEYS, RANKS, checkRankTable, currentYear, logText, rollOrNull, sortMembers, GRANT_KIND, checkEntry,
-  cleanRemark, checkRemark, canRemark } from "./logic.js";
+  cleanRemark, checkRemark, canRemark, canGrant } from "./logic.js";
 
 const cfg = window.LT_CONFIG || {};
 const API = String(cfg.api || "").replace(/\/+$/, "");
@@ -74,7 +74,8 @@ const detailFields = (f) => ({
 });
 const newId = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Math.random()).slice(2) + Date.now()).slice(0, 20);
 const safeId = (id) => (/^[A-Za-z0-9_-]{1,40}$/.test(String(id || "")) ? String(id) : newId());
-/* Leave an Assistant Superintendent granted, as the screens use it. */
+/* Leave an Assistant Superintendent or the Superintendent granted, as the
+   screens use it. */
 const shapeGrant = (r) => ({
   id: r.id,
   emp_no: r.emp_no,
@@ -170,7 +171,7 @@ function setToken(t) {
   const user = whoFrom(t);
   listeners.forEach((fn) => fn(user));
 }
-/* The read-only calls the Superintendent shares with the leave officer. */
+/* The reading calls the Superintendent shares with the leave officer. */
 const readBase = () => (readToken()?.role === "supt" ? "/supt" : "/officer");
 /* Remarks: everyone signed in, each under their own role. */
 const roleBase = () => ({ supt: "/supt", asupt: "/asupt" })[readToken()?.role] || "/officer";
@@ -306,20 +307,21 @@ const neonBackend = {
 
   /* ----- granted leave ----- */
   /* Assistant Superintendents: active members with their departmental
-     leave and any grants waiting; their own grants; grant; take one back. */
+     leave and any grants waiting. They and the Superintendent: their own
+     grants; grant; take one back. */
   async grantMembers() {
     return (await call("GET", "/asupt/members")).members.map(shapeForGrants);
   },
   async myGrants() {
-    return (await call("GET", "/asupt/requests")).grants.map(shapeGrant);
+    return (await call("GET", readToken()?.role === "supt" ? "/supt/requests/mine" : "/asupt/requests")).grants.map(shapeGrant);
   },
   async sendGrant(empNo, e) {
-    return (await call("POST", "/asupt/requests", grantRow(empNo, e))).id;
+    return (await call("POST", `${roleBase()}/requests`, grantRow(empNo, e))).id;
   },
   async withdrawGrant(id) {
-    await call("DELETE", `/asupt/requests/${enc(id)}`);
+    await call("DELETE", `${roleBase()}/requests/${enc(id)}`);
   },
-  /* The leave officer (and, read only, the Superintendent): grants
+  /* The leave officer (and, to read, the Superintendent): grants
      waiting ("pending", oldest first) or decided ("decided", newest first). */
   async listGrants({ status = "pending" } = {}) {
     return (await call("GET", `${readBase()}/requests?status=${enc(status)}`)).grants.map(shapeGrant);
@@ -330,7 +332,7 @@ const neonBackend = {
   async rejectGrant(id, reason) {
     await call("POST", `/officer/requests/${enc(id)}/reject`, { reason });
   },
-  /* The Superintendent: every member, read only. */
+  /* The Superintendent: every member, to read. */
   async overviewMembers() {
     return (await call("GET", "/supt/members")).members.map(shape);
   },
@@ -739,6 +741,7 @@ const demoBackend = {
   async sendGrant(empNo, e) {
     await wait(300);
     const u = await demoBackend.whoAmI();
+    if (!canGrant(u.role)) throw new AppError("This account can't do that.");
     const row = { ...grantRow(empNo, e), kind: GRANT_KIND };
     const why = checkEntry(row);
     if (why) throw new AppError(why);
@@ -768,6 +771,7 @@ const demoBackend = {
   },
   async approveGrant(id) {
     await wait(300);
+    if (!(await demoBackend.isAdmin())) throw new AppError("This account can't do that.");
     const { all, g } = demoGrant(id);
     const list = load();
     const m = list.find((x) => x.emp_no === g.emp_no);
@@ -787,7 +791,7 @@ const demoBackend = {
   async rejectGrant(id, reason) {
     await wait(250);
     const why = String(reason || "").trim().replace(/\s+/g, " ");
-    if (!why) throw new AppError("Say why, so the Assistant Superintendent knows.");
+    if (!why) throw new AppError("Say why, so whoever granted it knows.");
     const { all, g } = demoGrant(id);
     Object.assign(g, { status: "rejected", decided_by: demoUser()?.email || "demo", decided_at: new Date().toISOString(), reason: why });
     saveGrants(all);

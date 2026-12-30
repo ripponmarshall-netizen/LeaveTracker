@@ -53,7 +53,7 @@ await t("CORS and the front door", async () => {
   assert.equal(pre.headers.get("access-control-allow-origin"), "*");
   const front = (await call("GET", "/")).body;
   assert.equal(front.ok, true);
-  assert.equal(front.version, "4.0");
+  assert.equal(front.version, "4.1");
   assert.equal((await admin.query("select to_regclass('remarks') is not null as ok")).rows[0].ok, true, "remarks added too");
   assert.equal((await admin.query("select count(*)::int n from information_schema.columns where table_name = 'remarks' and column_name = 'restored_at'")).rows[0].n, 1);
   // Nothing but the API reaches the tables: the Data API's roles lose them, and those added since.
@@ -369,7 +369,11 @@ await t("roles: each kept to its own part; an account needs a role", async () =>
   ];
   for (const tok of [aspToken, supt]) for (const [m, p, b] of writes) assert.equal((await call(m, p, b, tok)).status, 403, `${m} ${p}`);
   assert.equal((await call("POST", "/asupt/requests", { emp_no: "JFB14027", start_date: "2026-05-04", end_date: "2026-05-04", days: 1 }, supt)).status, 403);
-  assert.equal((await call("POST", "/asupt/requests", { emp_no: "JFB14027", start_date: "2026-05-04", end_date: "2026-05-04", days: 1 })).status, 403, "the leave officer adds leave directly");
+  for (const p of ["/asupt/requests", "/supt/requests"])
+    assert.equal((await call("POST", p, { emp_no: "JFB14027", start_date: "2026-05-04", end_date: "2026-05-04", days: 1 })).status, 403, "the leave officer adds leave directly");
+  assert.equal((await call("POST", "/supt/requests", { emp_no: "JFB14027", start_date: "2026-05-04", end_date: "2026-05-04", days: 1 }, aspToken)).status, 403, "each under their own role");
+  assert.equal((await call("GET", "/supt/requests/mine", undefined, aspToken)).status, 403);
+  assert.equal((await call("POST", "/supt/requests", { emp_no: "JFB14027", start_date: "2026-05-04", end_date: "2026-05-04", days: 1 }, "")).status, 401);
   assert.equal((await call("GET", "/officer/members/JFB14027")).body.member.full_name, "Kerry-Ann Brown", "nothing was changed");
 
   // A role change counts at once, without signing in again.
@@ -475,6 +479,52 @@ await t("granted leave: an Assistant Superintendent grants it, the leave officer
   assert.equal((await call("POST", `/officer/requests/${id4}/approve`, {})).status, 200);
   assert.equal((await call("GET", "/officer/members/JFB09118")).body.member.entries[0].note, "Granted by asp2@example.com.");
   await call("POST", "/officer/members", { original: "JFB09118", emp_no: "JFB09115", full_name: "Andre Clarke", rank: "Sgt." });
+});
+
+await t("the Superintendent grants departmental leave too (v4.1); only the leave officer approves it", async () => {
+  const signIn = async (email, password) => (await call("POST", "/auth/sign-in", { email, password }, "")).body.token;
+  const supt = await signIn("supt@example.com", "supt-pass-123");
+  const g = { emp_no: "JFB14027", start_date: "2026-03-23", end_date: "2026-03-25", days: 3, note: "Course" };
+  assert.equal((await call("POST", "/supt/requests", { ...g, kind: "sick" }, supt)).status, 400, "departmental only");
+  assert.equal((await call("POST", "/supt/requests", { ...g, days: 4 }, supt)).status, 400);
+  assert.equal((await call("POST", "/supt/requests", { ...g, emp_no: "JFB99999" }, supt)).status, 404);
+
+  const before = (await call("GET", "/officer/members/JFB14027")).body.member;
+  const sent = await call("POST", "/supt/requests", g, supt);
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const id = sent.body.id;
+  // It waits, like anyone's: not on the record, and the Superintendent can't put it there.
+  assert.deepEqual((await call("GET", "/officer/members/JFB14027")).body.member, before, "nothing on the record yet");
+  assert.deepEqual((await call("GET", "/lookup/JFB14027", undefined, "")).body.member.entries.length, before.entries.length);
+  for (const [m, p, b] of [["POST", `/officer/requests/${id}/approve`, {}], ["POST", `/officer/requests/${id}/reject`, { reason: "No" }],
+    ["POST", "/officer/members/JFB14027/entries", { kind: "departmental", start_date: g.start_date, end_date: g.end_date, days: 3 }]])
+    for (const tok of [supt, aspToken]) assert.equal((await call(m, p, b, tok)).status, 403, `${m} ${p}: the leave officer only`);
+  for (const p of [`/supt/requests/${id}/approve`, `/supt/requests/${id}/reject`]) assert.equal((await call("POST", p, { reason: "x" }, supt)).status, 404, "no such way in");
+  const [w] = (await call("GET", "/officer/requests")).body.grants;
+  assert.deepEqual([w.id, w.granted_name, w.granted_email, w.status, w.note], [id, "Supt. A. Wildman", "supt@example.com", "pending", "Course"]);
+  assert.deepEqual((await call("GET", "/supt/requests/mine", undefined, supt)).body.grants.map((x) => x.id), [id], "their own grants");
+  assert.ok((await call("GET", "/asupt/members", undefined, aspToken)).body.members.find((m) => m.emp_no === "JFB14027").pending.some((p) => p.id === id), "Assistant Superintendents see it waiting");
+
+  // Withdrawn only by whoever granted it.
+  assert.equal((await call("DELETE", `/asupt/requests/${id}`, undefined, aspToken)).status, 404, "not another's");
+  const theirs = (await call("POST", "/asupt/requests", { ...g, start_date: "2026-03-30", end_date: "2026-03-30", days: 1 }, aspToken)).body.id;
+  assert.equal((await call("DELETE", `/supt/requests/${theirs}`, undefined, supt)).status, 404, "nor the Superintendent an Assistant Superintendent's");
+  assert.equal((await call("DELETE", `/asupt/requests/${theirs}`, undefined, aspToken)).status, 200);
+  const id2 = (await call("POST", "/supt/requests", { ...g, start_date: "2026-03-31", end_date: "2026-03-31", days: 1 }, supt)).body.id;
+  assert.equal((await call("DELETE", `/supt/requests/${id2}`, undefined, supt)).status, 200);
+
+  const ap = await call("POST", `/officer/requests/${id}/approve`, {});
+  assert.equal(ap.status, 200);
+  assert.equal((await call("GET", "/officer/members/JFB14027")).body.member.entries.find((e) => e.id === ap.body.entry_id).note, "Granted by Supt. A. Wildman.");
+  assert.equal((await call("DELETE", `/supt/requests/${id}`, undefined, supt)).status, 409, "too late to withdraw");
+  assert.deepEqual((await call("GET", "/supt/requests/mine", undefined, supt)).body.grants.map((x) => [x.id, x.status]), [[id2, "withdrawn"], [id, "approved"]]);
+  const log = (await call("GET", "/officer/log?member=JFB14027&limit=10")).body.entries.map((e) => `${e.officer}: ${e.summary}`);
+  assert.equal(log[0], "officer@example.com: Approved departmental leave, 23–25 Mar 2026 (3 days), granted by Supt. A. Wildman");
+  assert.ok(log.includes("supt@example.com: Granted departmental leave, 23–25 Mar 2026 (3 days), for the leave officer to approve")
+    && log.includes("supt@example.com: Withdrew the grant of departmental leave, 31 Mar 2026 (1 day)"), log.join("\n"));
+  // Put back as it was for the tests below.
+  assert.equal((await call("DELETE", `/officer/members/JFB14027/entries/${ap.body.entry_id}`)).status, 200);
+  await admin.query("delete from leave_requests where id = any($1)", [[id, id2, theirs]]);
 });
 
 await t("remarks: staff only, each role where it may, kept with the leave, deleted only by whoever wrote them", async () => {
