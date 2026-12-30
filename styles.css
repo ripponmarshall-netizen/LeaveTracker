@@ -127,6 +127,8 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 #app {
+  /* A page sliding in never widens the screen. */
+  overflow-x: clip;
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
@@ -1001,6 +1003,9 @@ select.lt-input.is-small {
 .lt-d.is-today > .lt-c {
   box-shadow: 0 0 0 2px var(--under, var(--bg)), 0 0 0 4px var(--ink);
 }
+.lt-d:is(.is-today, .is-pick, .is-focus) {
+  z-index: 1;
+}
 /* The band joining a spell runs off each side it goes on to. */
 .lt-d {
   position: relative;
@@ -1214,7 +1219,7 @@ select.lt-input.is-small {
   padding: 3px 0;
 }
 .lt-grid .lt-c {
-  width: min(40px, 100%);
+  width: min(40px, 100% - 4px);
   aspect-ratio: 1;
   font-size: 15px;
 }
@@ -1821,10 +1826,6 @@ select.lt-input.is-small {
   gap: 12px;
   margin-top: 14px;
 }
-.lt-picker .lt-search .lt-input,
-.lt-picker .lt-member {
-  background-color: var(--bg);
-}
 /* What waits for the leave officer, on blue because it's all departmental. */
 .lt-panel {
   margin: 14px calc(-1 * var(--gut)) 0;
@@ -1964,6 +1965,7 @@ select.lt-input.is-small {
 }
 .lt-months button {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 8px;
   border-radius: 14px;
@@ -2223,6 +2225,9 @@ select.lt-input.is-small {
 }
 .lt-modal .lt-meta {
   margin-top: 5px;
+}
+.lt-modal .lt-updated + .lt-btn {
+  margin: 16px 0 18px;
 }
 .lt-modal .lt-updated + .lt-inline {
   margin-top: 20px;
