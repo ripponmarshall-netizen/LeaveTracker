@@ -229,6 +229,14 @@ try {
   console.log("✓ UI: officer stays signed in after a reload");
   if (out) await pg2.screenshot({ path: `${out}/E2-admin.png` });
 
+  // On a phone, what isn't in the dock is in the menu beside the title.
+  const more = async (p, name) => {
+    await p.getByRole("button", { name: "More", exact: true }).click();
+    const menu = p.getByRole("dialog", { name: "Also here" });
+    await menu.getByRole("button", { name, exact: true }).click();
+    await menu.waitFor({ state: "detached" });
+  };
+
   // UI: promoting someone takes the officer to the new rank's allowance.
   const cy = await pg2.evaluate(async () => (await import("/logic.js")).currentYear());
   const days = async (emp) => {
@@ -271,7 +279,7 @@ try {
   await sheet.waitFor({ state: "detached" });
 
   // UI: Rank allowances. Raising Sgt. moves the Sgt. on the old figures; then give out this year.
-  await pg2.getByRole("button", { name: "Rank allowances" }).click();
+  await more(pg2, "Rank allowances");
   const dlg = pg2.locator("[aria-modal=true]");
   const deptBox = (rank) => dlg.getByLabel(`${rank}, Departmental leave (days)`);
   if (await deptBox("Firefighter").inputValue() !== "22" || await deptBox("Sergeant").inputValue() !== "24") throw new Error("UI rank table did not load");
@@ -301,7 +309,7 @@ try {
   await cl.getByRole("button", { name: "Close" }).first().click(); await cl.waitFor({ state: "detached" });
 
   // UI: one month's leave as a spreadsheet.
-  await pg2.getByRole("button", { name: "Download", exact: true }).click();
+  await more(pg2, "Download");
   const dl = pg2.locator("[aria-modal=true]");
   await dl.getByLabel("Year").selectOption("2026");
   await dl.getByLabel("Month").selectOption("March");
@@ -378,8 +386,11 @@ try {
   await sh.getByRole("radio", { name: "Details" }).click();
   await sh.getByRole("button", { name: "Delete member" }).click();
   await pg2.locator("[role=alertdialog]").getByRole("button", { name: "Delete" }).click();
-  await pg2.locator(".lt-modal.is-sheet.is-closing").waitFor();
-  if (!(await pg2.getByText("Andre Clarke", { exact: true }).count())) throw new Error("UI delete: the list changed before the sheet slid away");
+  // Looked for on every frame, and both at once: the slide lasts 180 ms, less
+  // than the half second a locator can leave between looks.
+  const stillListed = await pg2.waitForFunction(() => document.querySelector(".lt-modal.is-sheet.is-closing")
+    && { yes: [...document.querySelectorAll(".lt-member-name")].some((e) => e.textContent === "Andre Clarke") }, null, { polling: "raf" });
+  if (!(await stillListed.jsonValue()).yes) throw new Error("UI delete: the list changed before the sheet slid away");
   await sh.waitFor({ state: "detached" });
   await pg2.waitForFunction(() => ![...document.querySelectorAll(".lt-member-name")].some((e) => e.textContent === "Andre Clarke"));
   if (!(await locked(false))) throw new Error("UI: page still locked after the sheet closed");
@@ -519,6 +530,13 @@ try {
   await phone.locator(".lt-member", { hasText: "Shanique Reid" }).click();
   const gs = phone.locator(".lt-modal.is-sheet"); await gs.waitFor();
   if ((await gs.locator(".lt-balance-big").textContent()).trim() !== "20") throw new Error("UI grant sheet balance: " + (await gs.locator(".lt-balance-big").textContent()));
+  // Dates can be tapped on the calendar: the first day, then the last.
+  await gs.locator(".lt-grid .lt-d").nth(9).click(); await gs.locator(".lt-grid .lt-d").nth(12).click();
+  if ((await gs.getByLabel("Days counted").inputValue()) !== "4" || !(await gs.getByLabel("First day").inputValue()).endsWith("-10") || !(await gs.getByLabel("Last day").inputValue()).endsWith("-13")) throw new Error("UI grant sheet: tapping days didn't choose them");
+  // And on into next year, past December, with that year's balance.
+  while (!(await gs.locator(".lt-grid").getAttribute("aria-label")).startsWith(`January ${cy + 1}`)) await gs.getByRole("button", { name: "Month after" }).click();
+  await gs.locator(".lt-grid .lt-d").nth(4).click();
+  if ((await gs.getByLabel("First day").inputValue()) !== `${cy + 1}-01-05` || !(await gs.getByText(`Departmental leave in ${cy + 1}`).count())) throw new Error("UI grant sheet: next January can't be tapped");
   await gs.getByLabel("First day").fill(`${cy}-11-16`);
   await gs.getByLabel("Last day").fill(`${cy}-11-18`);
   if ((await gs.getByLabel("Days counted").inputValue()) !== "3") throw new Error("UI grant sheet: days not worked out from the dates");
@@ -542,7 +560,7 @@ try {
   const ad = pg2.locator("[aria-modal=true]");
   const card = ad.locator(".lt-grant", { hasText: "Shanique Reid" }); await card.waitFor();
   const cardText = (await card.textContent()).replace(/\s+/g, " ");
-  if (!cardText.includes("Course in Kingston.") || !cardText.includes(`${cy}: 20 of 26 days left; 17 after this.`)) throw new Error("UI approval card: " + cardText);
+  if (!cardText.includes("Course in Kingston.") || !cardText.includes(`20days left in ${cy}, of 26This is 3 days, which leaves 17.`)) throw new Error("UI approval card: " + cardText);
   if (out) { await pg2.waitForTimeout(500); await pg2.screenshot({ path: `${out}/E8-approve.png` }); }
   await card.getByRole("button", { name: "Approve", exact: true }).click();
   await ad.getByText("Nothing waiting.").waitFor();
@@ -553,6 +571,20 @@ try {
   await ad.getByRole("button", { name: "Close" }).first().click(); await ad.waitFor({ state: "detached" });
   await ab.waitFor({ state: "detached" });
   console.log("✓ UI: the leave officer approves it from Approvals, and it's on the member's record");
+
+  // UI: or straight from the leave officer's own page, where it's laid out in days.
+  await q(`insert into leave_requests (emp_no, kind, start_date, end_date, days, granted_email, granted_name)
+    values ('JFB05102', 'departmental', $1, $2, 2, 'asp@example.com', 'Asst. Supt. E. Brown')`, [`${cy}-11-19`, `${cy}-11-20`]);
+  await pg2.reload();
+  const inline = pg2.locator(".lt-panel .lt-grant", { hasText: "Shanique Reid" }); await inline.waitFor();
+  if ((await inline.locator(".lt-reqs .lt-d").count()) !== 2) throw new Error("UI approvals panel: the days asked for aren't drawn");
+  await inline.getByRole("button", { name: "Approve", exact: true }).click();
+  await pg2.getByText("Approved. It's on Shanique Reid's record.").waitFor();
+  await pg2.locator(".lt-panel").waitFor({ state: "detached" });
+  if ((await q("select 1 from entries where emp_no = 'JFB05102' and start_date = $1", [`${cy}-11-19`])).length !== 1) throw new Error("UI approvals panel: not on the record");
+  await q("delete from entries where emp_no = 'JFB05102' and start_date = $1", [`${cy}-11-19`]);
+  await q("delete from leave_requests where emp_no = 'JFB05102' and start_date = $1", [`${cy}-11-19`]);
+  console.log("✓ UI: the leave officer can approve from their own page too");
 
   // UI: the Superintendent's overview, on a computer: sorts any way, changes nothing.
   await signIn(desk, "supt@example.com", "lime-harbour-kettle");
@@ -738,7 +770,7 @@ try {
 
   // UI: the leave officer's backup has the remarks; restoring a member puts theirs back, marked as restored.
   await pg2.reload(); await pg2.locator(".lt-member").first().waitFor();
-  await pg2.getByRole("button", { name: "Download", exact: true }).click();
+  await more(pg2, "Download");
   const bk = pg2.locator("[aria-modal=true]");
   const [bfile] = await Promise.all([pg2.waitForEvent("download"), bk.getByRole("button", { name: "Backup of everything" }).click()]);
   const bpath = await bfile.path(), saved = JSON.parse(fs.readFileSync(bpath, "utf8"));
@@ -749,7 +781,7 @@ try {
   await bk.getByRole("button", { name: "Close" }).first().click(); await bk.waitFor({ state: "detached" });
   await pg2.evaluate(async () => (await import("/data.js")).api.deleteMember("JFB05102"));
   await pg2.reload(); await pg2.locator(".lt-member").first().waitFor();
-  await pg2.getByRole("button", { name: "Import members" }).click();
+  await more(pg2, "Import members");
   const im = pg2.locator("[aria-modal=true]");
   await im.locator("input[type=file]").setInputFiles(bpath);
   await im.getByText("(with their allowances, leave and 2 remarks)").waitFor();
@@ -765,6 +797,27 @@ try {
   const [{ n: rn }] = await q("select count(*)::int n from remarks where emp_no = 'JFB05102' and restored_at is not null");
   if (rn !== 2) throw new Error("UI restore: restored remarks " + rn);
   console.log("✓ UI: the backup has the remarks, and restoring a member puts theirs back, marked as restored");
+  // UI: a record's calendar turns by the month and opens out to the year; a kind of leave opens as days to count.
+  const cal = await (await b.newContext({ ...devices["iPhone 13"], deviceScaleFactor: 1 })).newPage();
+  cal.on("pageerror", (e) => errs.push(String(e)));
+  await cal.goto(`http://localhost:${SITE}/`);
+  await cal.fill("#emp", "05102"); await cal.click("button[type=submit]"); await cal.waitForSelector(".lt-balances");
+  if ((await cal.locator(".lt-strip .lt-day.is-today[aria-pressed=true]").count()) !== 1) throw new Error("UI record: the strip of days doesn't open on today");
+  await cal.locator(".lt-entry", { hasText: "16–18 Nov" }).click();
+  await cal.getByRole("img", { name: new RegExp(`^November ${cy}: departmental leave 16–18 Nov`) }).waitFor();
+  if ((await cal.locator(".lt-grid .is-focus").count()) !== 3) throw new Error("UI calendar: the tapped spell isn't picked out");
+  await cal.getByRole("button", { name: "Month before" }).click();
+  await cal.getByRole("img", { name: new RegExp(`^October ${cy}: `) }).waitFor();
+  await cal.getByRole("radio", { name: "Year" }).click();
+  await cal.locator(".lt-planner .lt-pl-month").nth(11).click();
+  await cal.getByRole("img", { name: new RegExp(`^November ${cy}: `) }).waitFor();
+  await cal.getByRole("button", { name: /^Departmental leave: .* Show the days$/ }).click();
+  const count = cal.getByRole("dialog", { name: "Departmental leave" }); await count.waitFor();
+  if ((await count.locator(".lt-days > i").count()) !== 26) throw new Error("UI: the allowance isn't drawn as days to count");
+  await count.getByRole("button", { name: "Close" }).click(); await count.waitFor({ state: "detached" });
+  await cal.context().close();
+  console.log("✓ UI: the calendar turns by month and year, and an allowance opens as days to count");
+
   // UI: every year on a record can be reached, however many there are, and
   // its leave is on the planner.
   await q("insert into entries (id, emp_no, kind, start_date, end_date, days) select gen_random_uuid(), 'JFB05102', 'sick', make_date(y, 3, 2), make_date(y, 3, 4), 3 from generate_series($1::int - 7, $1::int - 3) y", [cy]);
@@ -794,7 +847,7 @@ try {
   console.log("✓ UI: a lost connection at sign-in can be tried again");
 
   // UI: a spreadsheet starts with the mark Excel needs to read accents.
-  await small.getByRole("button", { name: "Download", exact: true }).click();
+  await more(small, "Download");
   const [csvFile] = await Promise.all([small.waitForEvent("download"), small.getByRole("button", { name: "All leave as a spreadsheet" }).click()]);
   if (fs.readFileSync(await csvFile.path()).subarray(0, 3).toString("hex") !== "efbbbf") throw new Error("UI: the spreadsheet has no byte-order mark");
   await small.keyboard.press("Escape");

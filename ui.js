@@ -1,7 +1,8 @@
 /* ui.js — shared pieces: sections, segmented control, folds, dialogs and
    bottom sheets (pull down to close), toasts, confirm and icons. The sheet's
-   pull-down comes from the Night Shift Calculator. Preact + htm, so there's
-   no build step. */
+   pull-down comes from the Night Shift Calculator. Motions marked
+   "transitions.dev" are adapted from its free set (Jakub Antalik,
+   transitions.dev). Preact + htm, so there's no build step. */
 import { html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "./vendor/preact-htm.js";
 
 export { html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback };
@@ -35,7 +36,7 @@ export function SectionHead({ title, subtitle, right }) {
 }
 
 /* SegToggle — a few options side by side, the chosen one filled in. The fill
-   slides across. One Tab stop; the arrow keys move between options, as with
+   slides across (transitions.dev, "Tabs sliding"). One Tab stop; the arrow keys move between options, as with
    radio buttons. */
 export function SegToggle({ options, value, onChange, small, full, label }) {
   const rootRef = useRef(null);
@@ -98,6 +99,68 @@ export function SkeletonRows({ label = "Loading" }) {
   return html`<div role="status" aria-label=${label}>${[62, 48, 56, 44].map(
     (w) => html`<div key=${w} class="lt-skel"><i style=${{ width: w + "%" }} /><i style=${{ width: w - 18 + "%" }} /></div>`,
   )}</div>`;
+}
+
+/* A figure that settles in digit by digit; when it changes, only the digits
+   that differ move (transitions.dev, "Number pop-in"). */
+export function Digits({ value }) {
+  const s = String(value);
+  return html`<span class="lt-digits" role="img" aria-label=${s}>${[...s].map(
+    (c, i) => html`<span key=${`${s.length - i}${c}`} style=${{ "--i": i }}>${c}</span>`)}</span>`;
+}
+
+/* Words that change in place: the old ones lift away, then the new ones
+   settle (transitions.dev, "Text states swap"). `k` says what's showing. */
+export function Swap({ k, class: cls, children }) {
+  const [shown, setShown] = useState({ k, children });
+  const out = shown.k !== k && !prefersReducedMotion();
+  useEffect(() => {
+    if (!out) return void (shown.k !== k && setShown({ k, children }));
+    const t = setTimeout(() => setShown({ k, children }), 140);
+    return () => clearTimeout(t);
+  }, [k, out]);
+  return html`<div class=${cx("lt-swapper", cls)} aria-live="polite"><div key=${out ? shown.k : k} class=${cx(out && "is-out")}>${out ? shown.children : children}</div></div>`;
+}
+
+/* ----- the sun ----- */
+let suns = 0;
+/* One kind of leave, drawn: the allowance is an arc of days, filled as
+   they're taken (striped while they wait for approval, amber when over), and
+   the sun stands as high as the share that's left. */
+export function Sky({ allowed, taken, left = 0, waiting = 0 }) {
+  const id = useMemo(() => `lt-sun${++suns}`, []);
+  const n = Math.ceil(Math.max(allowed || 0, taken + waiting));
+  const share = allowed ? Math.max(0, Math.min(1, left / allowed)) : 0;
+  // A little gap after every five, so an arc can be counted.
+  const gaps = Math.floor((n - 1) / 5), step = n > 1 ? 150 / (n - 1 + gaps * 0.8) : 0, r = Math.min(4.3, (step || 9) * 0.52);
+  return html`<svg class="lt-sky" aria-hidden="true" viewBox="0 26 176 86"><defs>
+      <radialGradient id=${id + "g"}><stop offset=".45" stop-color="var(--glow)" stop-opacity=".95" /><stop offset="1" stop-color="var(--glow)" stop-opacity="0" /></radialGradient>
+      <linearGradient id=${id + "h"}><stop offset=".5" stop-color="var(--kind)" /><stop offset=".5" stop-color="var(--open)" /></linearGradient>
+      <pattern id=${id + "w"} width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3.2" height="3.2" fill="var(--soft)" /><rect width="1.5" height="3.2" fill="var(--kind)" /></pattern>
+    </defs>
+    <g class="lt-sun" style=${{ "--sink": `${((1 - share) * 52).toFixed(1)}px` }}><circle cx="88" cy="112" r="70" fill=${`url(#${id}g)`} /><circle cx="88" cy="112" r="44" fill="var(--kind)" /></g>
+    ${Array.from({ length: n }, (_, i) => {
+      const at = ((n > 1 ? 195 + (i + Math.floor(i / 5) * 0.8) * step : 270) * Math.PI) / 180, used = taken - i;
+      const fill = allowed != null && i >= allowed ? "var(--warn-fill)" : used >= 1 ? "var(--kind)" : used > 0 ? `url(#${id}h)` : i < taken + waiting ? `url(#${id}w)` : "none";
+      return html`<circle key=${i} class="lt-ray" style=${{ "--i": Math.min(i, 30) }} cx=${(88 + 76 * Math.cos(at)).toFixed(2)} cy=${(108 + 76 * Math.sin(at)).toFixed(2)}
+        r=${Math.max(0.6, fill === "none" ? r - 0.5 : r).toFixed(2)} fill=${fill} ...${fill === "none" ? { stroke: "var(--open)", "stroke-width": 1.2 } : {}} />`;
+    })}
+  </svg>`;
+}
+/* The sun coming up behind the lookup and the sign-in. `of` dots stand over
+   it, `lit` of them filled (a digit typed, a dot lit), and it climbs as they
+   fill. Decoration only. */
+export function Dawn({ of = 5, lit = 0 }) {
+  const n = Math.min(of, lit);
+  return html`<svg class="lt-dawn" aria-hidden="true" viewBox="0 0 320 128"><defs>
+      <radialGradient id="lt-dawn"><stop offset=".42" stop-color="var(--sun-glow)" stop-opacity=".95" /><stop offset="1" stop-color="var(--sun-glow)" stop-opacity="0" /></radialGradient>
+    </defs>
+    <g class="lt-sun" style=${{ "--sink": `${(34 - (n / of) * 34).toFixed(1)}px` }}><circle cx="160" cy="140" r="124" fill="url(#lt-dawn)" /><circle cx="160" cy="140" r="78" fill="var(--sun)" /></g>
+    ${Array.from({ length: of }, (_, i) => {
+      const at = ((222 + (i * 96) / (of - 1)) * Math.PI) / 180;
+      return html`<circle key=${i} class=${cx("lt-ray", "lt-dawn-dot", i < n && "is-lit")} style=${{ "--i": i }} cx=${(160 + 116 * Math.cos(at)).toFixed(1)} cy=${(140 + 116 * Math.sin(at)).toFixed(1)} r="6" />`;
+    })}
+  </svg>`;
 }
 
 /* ----- toasts ----- */
@@ -314,7 +377,9 @@ export function Modal({ onClose, sheet, label, maxWidth = 520, zIndex = 70, role
     setTimeout(() => onCloseRef.current?.(), prefersReducedMotion() ? 0 : 180);
   }, []);
   const closeRef = useRef(close);
-  useEffect(() => {
+  // Before it's painted, so an Escape pressed at once closes this one and
+  // not the dialog under it.
+  useLayoutEffect(() => {
     const entry = { close: closeRef, el: ref };
     stack.push(entry);
     lockPage();
@@ -405,12 +470,12 @@ export function Spinner() {
 
 /* ----- icons -----
    Only where an icon does a job: a button too small for words, a sort
-   direction, a search box. Square ends, to go with the squares. */
+   direction, a search box. Round ends, to go with the dots. */
 const svg = (size, body, width = 1.8) =>
-  html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${width}>${body}</svg>`;
+  html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${width} stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 export const XIcon = ({ size = 18 }) => svg(size, html`<path d="M5 5l14 14M19 5L5 19" />`);
 export const SearchIcon = ({ size = 18 }) => svg(size, html`<circle cx="10.5" cy="10.5" r="6.5" /><path d="M20.5 20.5l-5.3-5.3" />`);
-const CHEVRONS = { down: "M6 9l6 6 6-6", up: "M6 15l6-6 6 6", right: "M9 6l6 6-6 6", both: "M7 9.5l5-5 5 5M7 14.5l5 5 5-5" };
+const CHEVRONS = { left: "M15 6l-6 6 6 6", down: "M6 9l6 6 6-6", up: "M6 15l6-6 6 6", right: "M9 6l6 6-6 6", both: "M7 9.5l5-5 5 5M7 14.5l5 5 5-5" };
 export const ChevronIcon = ({ size = 14, dir = "right" }) => svg(size, html`<path d=${CHEVRONS[dir] || CHEVRONS.right} />`, 2.2);
 export const RefreshIcon = ({ size = 18 }) => svg(size, html`<path d="M20 11.5a8 8 0 1 0-2.4 5.7" /><path d="M20.5 4.5v7h-7" />`);
 export const EyeIcon = ({ size = 20 }) =>
@@ -426,18 +491,7 @@ export const PeopleIcon = ({ size = 20 }) =>
 export const InboxIcon = ({ size = 20 }) => svg(size, html`<path d="M3.5 13.5L6 5h12l2.5 8.5V19h-17zM3.5 13.5H9c0 1.7 1.3 3 3 3s3-1.3 3-3h5.5" />`);
 export const ClockIcon = ({ size = 20 }) => svg(size, html`<circle cx="12" cy="12" r="8.5" /><path d="M12 7v5.3l3.5 2" />`);
 export const BarsIcon = ({ size = 20 }) => svg(size, html`<path d="M5 20v-6M12 20V4M19 20v-9" />`, 3);
-/* The two kinds of leave: a thermometer for sick, a calendar for departmental. */
-const KIND_PATHS = {
-  sick: () => html`<path d="M14 13.7V5.5a2.5 2.5 0 0 0-5 0v8.2a4.5 4.5 0 1 0 5 0z" /><path d="M11.5 10v7.5M17.5 6H20M17.5 9.5H20" />`,
-  departmental: () => html`<rect x="4" y="5.5" width="16" height="14.5" rx="3" /><path d="M4 10.5h16M8.5 3v4M15.5 3v4" />`,
-};
-export const KindIcon = ({ kind, size = 20 }) => svg(size, (KIND_PATHS[kind] || KIND_PATHS.departmental)());
-
-/* The circles from the app's icon: indigo, a ringed sun and coral. They grow
-   in with the page, then drift. Decoration only. */
-export function Orbs() {
-  return html`<div class="lt-orbs" aria-hidden="true"><i class="is-ring" /><i class="is-sun" /><i class="is-indigo" /><i class="is-coral" /></div>`;
-}
+export const MoreIcon = ({ size = 20 }) => svg(size, html`<path d="M5 8h14M5 12h14M5 16h9" />`, 2);
 
 /* A heading in two weights: light, with its last word (or `strong`) bold. */
 export function Split({ text, strong }) {
@@ -447,10 +501,19 @@ export function Split({ text, strong }) {
 }
 
 /* Dock: on a phone, a floating bar with a screen's main actions in reach of
-   a thumb. Wide screens have them in view already (styles.css hides it).
+   a thumb. Wide screens have them in view already (styles.css hides it). A
+   pale patch slides to the part of the page being read.
    items: { id, label, icon, onClick, badge?, main?, on? }. */
 export function Dock({ label, items }) {
-  return html`<nav class="lt-dock" aria-label=${label}>
+  const ref = useRef(null);
+  const [patch, setPatch] = useState(null);
+  const at = items.findIndex((x) => x.on);
+  useLayoutEffect(() => {
+    const el = ref.current?.querySelectorAll("button")[at];
+    setPatch(el && el.offsetWidth ? { width: `${el.offsetWidth}px`, transform: `translateX(${el.offsetLeft}px)` } : null);
+  }, [at, items.length]);
+  return html`<nav ref=${ref} class="lt-dock" aria-label=${label}>
+    ${patch && html`<span class="lt-dock-patch" aria-hidden="true" style=${patch} />`}
     ${items.map((x) => html`<button key=${x.id} type="button" class=${cx(x.main && "is-main", x.on && "is-on")} aria-label=${x.label}
       aria-current=${x.on ? "true" : undefined} onClick=${x.onClick}>
       ${x.icon}<span aria-hidden="true">${x.short || x.label}</span>
