@@ -265,7 +265,7 @@ function MonthGrid({ entries, year, month, pick, focus, onDay }) {
     ev.preventDefault(); // or the sheet scrolls as well
     cells[cells.indexOf(ev.target) + by]?.focus();
   };
-  return html`<div class=${cx("lt-grid", focus && "has-focus")} role=${onDay ? "group" : "img"} onKeyDown=${onDay && step} aria-label=${`${L.MONTH_NAMES[month]} ${year}: ${says || "no leave"}`}>
+  return html`<div class=${cx("lt-grid", focus && "has-focus", onDay && "is-picking")} role=${onDay ? "group" : "img"} onKeyDown=${onDay && step} aria-label=${`${L.MONTH_NAMES[month]} ${year}: ${says || "no leave"}`}>
     ${["M", "T", "W", "T", "F", "S", "S"].map((x, i) => html`<small key=${"w" + i} aria-hidden="true">${x}</small>`)}
     ${all.map((iso, i) => {
       const e = L.leaveOn(entries, iso), on = inside(pick, iso);
