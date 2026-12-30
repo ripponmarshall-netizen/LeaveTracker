@@ -215,7 +215,7 @@ a {
   top: 0;
   z-index: 30;
   padding-top: env(safe-area-inset-top);
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  background: color-mix(in srgb, var(--bg) 95%, transparent);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   transition: box-shadow 0.3s;
@@ -415,8 +415,11 @@ a {
   font-weight: 700;
   line-height: 1.25;
 }
+.lt-figs dt + dd {
+  margin-top: auto;
+  padding-top: 6px;
+}
 .lt-figs dd {
-  margin-top: 6px;
   font-size: 48px;
   font-weight: 350;
   line-height: 1;
@@ -1103,6 +1106,7 @@ select.lt-input.is-small {
   letter-spacing: -0.02em;
 }
 .lt-nowcard p {
+  text-wrap: pretty;
   margin-top: 4px;
   font-size: 15.5px;
 }
@@ -1233,7 +1237,7 @@ select.lt-input.is-small {
   min-height: 26px;
   border-radius: 9px;
 }
-.lt-pl-month.is-open {
+:is(.lt-pl-month, .lt-grid).is-open {
   cursor: pointer;
 }
 .lt-pl-month > * {
@@ -1371,6 +1375,7 @@ select.lt-input.is-small {
 }
 /* A figure and what it means, side by side. */
 .lt-big {
+  flex: none;
   font-size: 58px;
   font-weight: 350;
   line-height: 1;
@@ -1534,7 +1539,7 @@ select.lt-input.is-small {
 .lt-card + .lt-empty {
   margin-top: 12px;
 }
-.lt-calendar + :is(.lt-hint, .lt-key) {
+.lt-calendar ~ :is(.lt-hint, .lt-key) {
   margin: 10px 6px 4px;
 }
 .lt-area-back {
@@ -1932,6 +1937,7 @@ select.lt-input.is-small {
   line-height: 1.3;
 }
 .lt-monthsay > b {
+  flex: none;
   font-size: 58px;
   font-weight: 350;
   line-height: 1;
@@ -2067,7 +2073,7 @@ select.lt-input.is-small {
   gap: 2px;
   padding: 6px;
   border-radius: 99px;
-  background: color-mix(in srgb, var(--card) 88%, transparent);
+  background: color-mix(in srgb, var(--card) 96%, transparent);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   box-shadow: var(--shadow), 0 0 0 1px var(--line);
@@ -2677,12 +2683,15 @@ select.lt-input.is-small {
     padding: 15px 16px;
     border-radius: var(--r-card);
   }
+  .lt-figs dt::first-letter {
+    text-transform: uppercase;
+  }
   .lt-figs dl:has(> .is-sick) > :not(.is-sick, .is-dept) dt {
     font-weight: 700;
     color: var(--ink);
   }
   .lt-figs dl:has(> .is-sick) > :not(.is-sick, .is-dept) dd {
-    margin-top: 6px;
+    margin-top: auto;
     font-size: 48px;
     font-weight: 350;
     letter-spacing: -0.045em;
@@ -3032,6 +3041,7 @@ select.lt-input.is-small {
 .lt-digits,
 .lt-digits > span {
   display: inline-block;
+  white-space: nowrap;
 }
 .lt-digits > span {
   animation: lt-digit 0.55s var(--spring) backwards;

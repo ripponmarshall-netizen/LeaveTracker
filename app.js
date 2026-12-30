@@ -252,23 +252,25 @@ function Planner({ entries, year, pick, focus, onMonth }) {
 }
 
 /* One month on the same terms, large enough to read the dates. */
-function MonthGrid({ entries, year, month, pick, focus }) {
+function MonthGrid({ entries, year, month, pick, focus, onDay }) {
   const first = `${year}-${String(month + 1).padStart(2, "0")}-01`, today = L.todayISO();
   const { days, spells } = useMemo(() => L.plannerMonths(entries, year)[month], [entries, year, month]);
   const says = spells.map(({ e }) => `${e.waiting ? "waiting for approval, " : ""}${lower1(L.KINDS[e.kind]?.label || "Leave")} ${L.fmtRange(e.start_date, e.end_date)}`).join("; ");
-  return html`<div class=${cx("lt-grid", focus && "has-focus")} role="img" aria-label=${`${L.MONTH_NAMES[month]} ${year}: ${says || "no leave"}`}>
+  return html`<div class=${cx("lt-grid", focus && "has-focus", onDay && "is-open")} role="img" aria-label=${`${L.MONTH_NAMES[month]} ${year}: ${says || "no leave"}`}>
     ${["M", "T", "W", "T", "F", "S", "S"].map((x, i) => html`<small key=${"w" + i}>${x}</small>`)}
     ${L.datesIn(first, `${first.slice(0, 8)}${days}`).map((iso, i) => {
       const e = L.leaveOn(entries, iso);
-      return html`<div key=${iso} class=${cx("lt-d", dayCls(e, iso), focus && e?.id === focus && "is-focus", iso === today && "is-today", inside(pick, iso) && "is-pick")}
+      return html`<div key=${iso} onClick=${onDay && (() => onDay(iso))} class=${cx("lt-d", dayCls(e, iso), focus && e?.id === focus && "is-focus", iso === today && "is-today", inside(pick, iso) && "is-pick")}
         style=${i ? undefined : { gridColumnStart: L.weekColumn(iso) + 1 }}><span class="lt-c" data-c=${iso}>${i + 1}</span></div>`;
     })}
   </div>`;
 }
 
 /* A record's leave as a month or the whole year. The same dot is the same
-   day, so going from one to the other each day flies to its new place. */
-function Calendar({ entries, year, pick, focus }) {
+   day, so going from one to the other each day flies to its new place.
+   `onDay(date)`: a month's days can be tapped to choose dates (the boxes to
+   type them in are always there too). */
+function Calendar({ entries, year, pick, focus, onDay }) {
   const cy = L.currentYear();
   const at = pick || (focus && entries.find((e) => e.id === focus)) || null;
   const goTo = at && L.yearOf(at.start_date) === +year ? +at.start_date.slice(5, 7) - 1 : null;
@@ -311,7 +313,7 @@ function Calendar({ entries, year, pick, focus }) {
       ${mode === "month" && html`<div class="lt-cal-nav">${nav(-1, "Month before")}<span aria-live="polite">${L.MONTH_NAMES[month].slice(0, 3)}</span>${nav(1, "Month after")}</div>`}
     </div>
     ${mode === "month"
-      ? html`<div key=${month} class=${cx("lt-cal-page", from && "is-turned")} style=${{ "--from": `${from * 28}px` }}><${MonthGrid} entries=${entries} year=${year} month=${month} pick=${pick} focus=${focus} /></div>`
+      ? html`<div key=${month} class=${cx("lt-cal-page", from && "is-turned")} style=${{ "--from": `${from * 28}px` }}><${MonthGrid} entries=${entries} year=${year} month=${month} pick=${pick} focus=${focus} onDay=${onDay} /></div>`
       : html`<${Planner} entries=${entries} year=${year} pick=${pick} focus=${focus} onMonth=${(m) => turn("month", m)} />`}
   </div>`;
 }
@@ -319,7 +321,7 @@ function PlannerKey({ kinds = KIND_LIST, waiting, today, pick }) {
   return html`<div class="lt-key" aria-hidden="true">
     ${kinds.map((k) => html`<span key=${k.key}><i class=${k.cls} />${k.short}</span>`)}
     ${waiting && html`<span><i class="is-dept is-waiting" />Waiting</span>`}
-    ${pick && html`<span><i class="is-pick" />Dates below</span>`}
+    ${pick && html`<span><i class="is-pick" />Dates chosen</span>`}
     ${today && html`<span><i class="is-today" />Today</span>`}
   </div>`;
 }
@@ -507,9 +509,9 @@ function Balance({ b, title = L.KINDS[b.kind].short, waiting = 0, wide, onOpen, 
     aria-label=${onOpen ? `${L.KINDS[b.kind].label}: ${L.fmtNum(big)} ${unit}${has ? ` of ${L.fmtNum(b.allowed)}` : ", no allowance set"}. Show the days` : undefined}>
     <span class="lt-balance-name">${title}${onOpen && html`<${ChevronIcon} size=${14} />`}</span>
     <span class="lt-balance-big"><${Digits} value=${L.fmtNum(big)} /></span>
-    <span class="lt-balance-unit">${unit} ${has ? html`<em>of ${L.fmtNum(b.allowed)}</em>` : null}</span>
+    <span class="lt-balance-unit">${unit} ${has ? html`<em>${b.over ? "the" : "of"} ${L.fmtNum(b.allowed)}</em>` : null}</span>
     ${(children || !has) && html`<span class="lt-balance-foot">${children || "No allowance set"}</span>`}
-    <${Sky} allowed=${b.allowed} taken=${b.taken} waiting=${waiting} />
+    <${Sky} allowed=${b.allowed} taken=${b.taken} left=${b.left} waiting=${waiting} />
   <//>`;
 }
 
@@ -2250,7 +2252,7 @@ function GrantArea({ me }) {
     <main>
       <${Band} admin>
         <${StaffHead} me=${me} title="Departmental leave" />
-        <${Figures} items=${[["pending", "waiting"], ["approved", "approved"], ["rejected", "not approved"]].map(([st, label]) => ({ n: mine ? count(st) : null, label }))} />
+        <${Figures} items=${[["pending", "Waiting"], ["approved", "Approved"], ["rejected", "Not approved"]].map(([st, label]) => ({ n: mine ? count(st) : null, label }))} />
       <//>
       <div class="lt-wrap lt-staff">
         <section id="lt-members" class="lt-staff-main" aria-label="Members">
@@ -2357,6 +2359,15 @@ function GrantSheet({ member, onClose, onSent }) {
       return n;
     });
   };
+  // On the calendar: one tap is the first day, a later one the last.
+  const half = useRef(false);
+  const tapDay = (d) => {
+    setError("");
+    const on = half.current && d > f.start_date;
+    half.current = !on;
+    const start = on ? f.start_date : d;
+    setF((p) => ({ ...p, start_date: start, end_date: d, days: manualDays ? p.days : String(L.daysInclusive(start, d)) }));
+  };
   const meta = [member.emp_no, L.rankLabel(member.rank), member.station].filter(Boolean).join(" · ");
   const first = member.full_name.split(" ")[0];
   return html`<${Modal} sheet label=${`Grant leave to ${member.full_name}`} maxWidth=${500} onClose=${onClose}>
@@ -2375,7 +2386,7 @@ function GrantSheet({ member, onClose, onSent }) {
         const after = b.left == null ? null : L.roundHalf(b.left - row.days);
         if (after != null && after < 0 && !(await askConfirm({
           title: "More than they have left",
-          body: `${first} has ${L.fmtDays(b.left)} of departmental leave left in ${year}${b.waiting ? `, counting ${L.fmtDays(b.waiting)} waiting for approval` : ""}. This puts them ${L.fmtDays(-after)} over. Send it anyway?`,
+          body: `${first} ${b.left < 0 ? `is already ${L.fmtDays(-b.left)} over on departmental leave for ${year}` : `has ${L.fmtDays(b.left)} of departmental leave left in ${year}`}${b.waiting ? `, counting ${L.fmtDays(b.waiting)} waiting for approval` : ""}. This puts them ${L.fmtDays(-after)} over. Send it anyway?`,
           confirmLabel: "Send anyway",
         }))) return;
         setBusy(true);
@@ -2397,11 +2408,12 @@ function GrantSheet({ member, onClose, onSent }) {
         <//>
         <div role="status">
           <${Balance} b=${{ ...b, kind: L.GRANT_KIND }} wide title=${`Departmental leave in ${year}`} waiting=${b.waiting}>
-            <b>${L.fmtNum(b.taken)}</b> taken${b.waiting ? html`, <b>${L.fmtNum(b.waiting)}</b> waiting for approval` : ""}${b.allowed != null ? `, of ${L.fmtNum(b.allowed)}` : ", no allowance set"}
+            <b>${L.fmtNum(b.taken)}</b> taken${b.waiting ? html`, <b>${L.fmtNum(b.waiting)}</b> waiting for approval` : ""}${b.allowed != null ? "" : ", no allowance set"}
           <//>
         </div>
-        <div class="lt-card"><${Calendar} key=${year} entries=${onPlanner} year=${year} pick=${picked} />
-        <${PlannerKey} kinds=${KIND_LIST.filter((k) => k.key === L.GRANT_KIND)} waiting=${waiting.length > 0} pick /></div>
+        <div class="lt-card"><${Calendar} key=${year} entries=${onPlanner} year=${year} pick=${picked} onDay=${tapDay} />
+        <${PlannerKey} kinds=${KIND_LIST.filter((k) => k.key === L.GRANT_KIND)} waiting=${waiting.length > 0} pick />
+        <p class="lt-hint">Tap the first day, then the last, or type the dates below.</p></div>
         ${inYear.length > 0 && html`<div class="lt-list">
           ${inYear.map((e) => html`<div key=${e.id}>
             <${EntryRow} e=${e} />

@@ -128,10 +128,10 @@ let suns = 0;
 /* One kind of leave, drawn: the allowance is an arc of days, filled as
    they're taken (striped while they wait for approval, amber when over), and
    the sun stands as high as the share that's left. */
-export function Sky({ allowed, taken, waiting = 0 }) {
+export function Sky({ allowed, taken, left = 0, waiting = 0 }) {
   const id = useMemo(() => `lt-sun${++suns}`, []);
   const n = Math.ceil(Math.max(allowed || 0, taken + waiting));
-  const share = allowed ? Math.max(0, Math.min(1, (allowed - taken) / allowed)) : 0;
+  const share = allowed ? Math.max(0, Math.min(1, left / allowed)) : 0;
   // A little gap after every five, so an arc can be counted.
   const gaps = Math.floor((n - 1) / 5), step = n > 1 ? 150 / (n - 1 + gaps * 0.8) : 0, r = Math.min(4.3, (step || 9) * 0.52);
   return html`<svg class="lt-sky" aria-hidden="true" viewBox="0 26 176 86"><defs>

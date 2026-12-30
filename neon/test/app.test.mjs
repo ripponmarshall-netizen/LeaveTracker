@@ -527,6 +527,9 @@ try {
   await phone.locator(".lt-member", { hasText: "Shanique Reid" }).click();
   const gs = phone.locator(".lt-modal.is-sheet"); await gs.waitFor();
   if ((await gs.locator(".lt-balance-big").textContent()).trim() !== "20") throw new Error("UI grant sheet balance: " + (await gs.locator(".lt-balance-big").textContent()));
+  // Dates can be tapped on the calendar: the first day, then the last.
+  await gs.locator(".lt-grid .lt-d").nth(9).click(); await gs.locator(".lt-grid .lt-d").nth(12).click();
+  if ((await gs.getByLabel("Days counted").inputValue()) !== "4" || !(await gs.getByLabel("First day").inputValue()).endsWith("-10") || !(await gs.getByLabel("Last day").inputValue()).endsWith("-13")) throw new Error("UI grant sheet: tapping days didn't choose them");
   await gs.getByLabel("First day").fill(`${cy}-11-16`);
   await gs.getByLabel("Last day").fill(`${cy}-11-18`);
   if ((await gs.getByLabel("Days counted").inputValue()) !== "3") throw new Error("UI grant sheet: days not worked out from the dates");
@@ -550,7 +553,7 @@ try {
   const ad = pg2.locator("[aria-modal=true]");
   const card = ad.locator(".lt-grant", { hasText: "Shanique Reid" }); await card.waitFor();
   const cardText = (await card.textContent()).replace(/\s+/g, " ");
-  if (!cardText.includes("Course in Kingston.") || !cardText.includes(`20days left in ${cy}, of 26 This is 3 days, which leaves 17.`)) throw new Error("UI approval card: " + cardText);
+  if (!cardText.includes("Course in Kingston.") || !cardText.includes(`20days left in ${cy}, of 26This is 3 days, which leaves 17.`)) throw new Error("UI approval card: " + cardText);
   if (out) { await pg2.waitForTimeout(500); await pg2.screenshot({ path: `${out}/E8-approve.png` }); }
   await card.getByRole("button", { name: "Approve", exact: true }).click();
   await ad.getByText("Nothing waiting.").waitFor();
