@@ -127,6 +127,8 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 #app {
+  /* A page sliding in never widens the screen. */
+  overflow-x: clip;
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
@@ -2223,6 +2225,9 @@ select.lt-input.is-small {
 }
 .lt-modal .lt-meta {
   margin-top: 5px;
+}
+.lt-modal .lt-updated + .lt-btn {
+  margin: 16px 0 18px;
 }
 .lt-modal .lt-updated + .lt-inline {
   margin-top: 20px;
