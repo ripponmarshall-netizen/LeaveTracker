@@ -9,7 +9,7 @@
 
 :root, :root[data-theme=light] {
   color-scheme: light;
-  --bg: #f3f3f1; --tile: #fff; --ink: #161619; --muted: #5f5f68; --line: #e2e2df; --cell: #ececea;
+  --bg: #f3f3f1; --tile: #fff; --ink: #161619; --muted: #5f5f68; --line: #e2e2df; --cell: #ececea; --open: #c9c9ce;
   --solid: #161619; --on-solid: #fff;
   --sick: #f2683a; --on-sick: #1c0a03; --sick-soft: #fde5da; --sick-ink: #ab3a10; --sick-glow: #e9c4ff;
   --dept: #4c58d6; --on-dept: #fff; --dept-soft: #dfe6f9; --dept-ink: #3a45b8; --dept-glow: #a9d4ff;
@@ -18,7 +18,7 @@
 }
 :root[data-theme=dark] {
   color-scheme: dark;
-  --bg: #111114; --tile: #1c1c21; --ink: #f4f4f2; --muted: #acacb6; --line: #313138; --cell: #2a2a31;
+  --bg: #111114; --tile: #1c1c21; --ink: #f4f4f2; --muted: #acacb6; --line: #313138; --cell: #2a2a31; --open: #55555f;
   --solid: #f4f4f2; --on-solid: #161619;
   --sick: #ff7d4f; --on-sick: #1c0a03; --sick-soft: #40261c; --sick-ink: #ffa27f; --sick-glow: #7c4aa8;
   --dept: #8d96ff; --on-dept: #0e1030; --dept-soft: #262a4d; --dept-ink: #b3b9ff; --dept-glow: #2f64a8;
@@ -28,7 +28,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --bg: #111114; --tile: #1c1c21; --ink: #f4f4f2; --muted: #acacb6; --line: #313138; --cell: #2a2a31;
+    --bg: #111114; --tile: #1c1c21; --ink: #f4f4f2; --muted: #acacb6; --line: #313138; --cell: #2a2a31; --open: #55555f;
     --solid: #f4f4f2; --on-solid: #161619;
     --sick: #ff7d4f; --on-sick: #1c0a03; --sick-soft: #40261c; --sick-ink: #ffa27f; --sick-glow: #7c4aa8;
     --dept: #8d96ff; --on-dept: #0e1030; --dept-soft: #262a4d; --dept-ink: #b3b9ff; --dept-glow: #2f64a8;
@@ -74,7 +74,7 @@ h2 { font-size: 22px; font-weight: 700; line-height: 1.2; letter-spacing: -.015e
 .pill { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 99px; background: var(--solid); transition: transform .3s var(--ease), width .3s var(--ease) }
 
 /* the title */
-.title { margin-top: 26px }
+.title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 26px }
 h1 { font-size: 42px; font-weight: 700; line-height: 1.02; letter-spacing: -.03em; text-wrap: balance }
 h1 span { font-weight: 350 }
 .meta { margin-top: 8px; font-size: 15px; color: var(--muted) }
@@ -136,20 +136,21 @@ h1 span { font-weight: 350 }
 @keyframes dout { to { transform: translateY(-.52em) scale(.7); opacity: 0 } }
 
 /* month and year */
-.cal { --under: var(--tile); margin-top: 0; padding: 14px 12px 16px; border-radius: 28px; background: var(--tile); min-height: 392px }
+.cal { --under: var(--tile); display: flex; flex-direction: column; padding: 14px 12px 16px; border-radius: 28px; background: var(--tile); min-height: 392px }
+.cal .key { margin-top: auto; padding-top: 12px }
 .cal .bar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin-bottom: 6px }
 .cal .bar h3 { padding-left: 6px; font-size: 18px; font-weight: 700 } .cal .round { background: var(--cell) } .cal .nav { display: flex; gap: 6px }
 .cal .nav button:disabled { opacity: .35 }
 .grid { display: grid; grid-template-columns: repeat(7, 1fr) }
 .grid > small { padding-bottom: 4px; text-align: center; font-size: 13px; font-weight: 600; color: var(--muted) }
-.grid .band { --by: 3px; --bh: calc(100% - 6px); display: grid; place-items: center; padding: 3px 0 }
+.grid > div { --by: 3px; --bh: calc(100% - 6px); display: grid; place-items: center; padding: 3px 0 }
 .grid .c { width: min(40px, 100%); aspect-ratio: 1; font-size: 15px; font-weight: 600 }
 .grid .pick .c { outline: 2.5px solid var(--ink); outline-offset: 2px }
 /* transitions.dev, "Page side-by-side" */
 .slide { animation: slide .28s var(--ease) both } @keyframes slide { from { transform: translateX(var(--from)); opacity: 0 } }
 .yr { display: grid; grid-template-columns: 32px repeat(31, 1fr); align-items: center; width: 100%; height: 26px; border-radius: 9px }
 .yr > small { font-size: 13px; font-weight: 600; color: var(--muted) }
-.yr .band { --by: 0; --bh: 100%; display: block } .yr .c { width: calc(100% - 1.5px); aspect-ratio: 1; margin: auto; display: block }
+.yr > span { --by: 0; --bh: 100%; display: block } .yr .c { width: calc(100% - 1.5px); aspect-ratio: 1; margin: auto; display: block }
 .yr .we .c { background: var(--line) } .yr .on .c { background: var(--k) }
 .yr .now .c { box-shadow: 0 0 0 1.5px var(--tile), 0 0 0 3px var(--ink) }
 .yr .wait .c { background: repeating-linear-gradient(135deg, var(--k) 0 1.5px, var(--soft) 1.5px 3px) }
@@ -170,7 +171,7 @@ h1 span { font-weight: 350 }
 /* buttons */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 22px; border-radius: 99px; border: 1.5px solid currentColor; font-weight: 700 }
 .btn.main { border-color: transparent; background: var(--solid); color: var(--on-solid) }
-.btn:disabled { cursor: default } .btns { display: grid; grid-template-columns: 1fr 1.25fr; gap: 8px; margin-top: 16px }
+.btn:disabled { cursor: default } .btns .btn { padding: 0 12px; white-space: nowrap } .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px }
 
 /* the leave officer's approvals, on blue because they're all departmental */
 .panelblue { margin-inline: calc(-1 * var(--gut)); padding: 12px var(--gut) 18px; border-radius: 40px; background: var(--dept-soft) }
@@ -213,14 +214,14 @@ h1 span { font-weight: 350 }
 .fig::after { content: ""; display: block; width: 100%; height: 4px; margin-top: 4px; border-radius: 9px; background: var(--k) }
 .fig.neg { border-radius: 9px; background: var(--amber-soft); color: var(--amber-ink) } .fig.sum::after { background: var(--ink) }
 .awaylist { display: grid; gap: 0; margin-top: 2px; padding: 6px 18px; border-radius: 28px; background: var(--tile) }
-.awaylist li { display: flex; align-items: center; gap: 12px; padding: 10px 0 } .awaylist li + li { border-top: 1.5px solid var(--line) }
+.awaylist li { display: flex; align-items: center; gap: 12px; min-height: 46px } .awaylist li + li { border-top: 1.5px solid var(--line) }
 .awaylist i { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--k) } .awaylist span { flex: 1 } .awaylist small { font-size: 14.5px; color: var(--muted) }
 
 /* totals and the year in columns */
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px }
-.sumt { display: flex; flex-direction: column; justify-content: space-between; min-height: 132px } .sumt .lab { font-size: 15px; font-weight: 700 }
-.sumt .big { font-size: 48px } .sumt .foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px } .sumt small { font-size: 14px; color: var(--muted) }
-.tiny { display: flex; align-items: flex-end; gap: 3px; height: 44px } .tiny i { width: 5px; min-height: 5px; border-radius: 9px; background: var(--k) }
+.sumt { display: flex; flex-direction: column; justify-content: space-between; min-height: 146px } .sumt .lab { font-size: 15px; font-weight: 700 }
+.sumt .big { font-size: 48px } .sumt .foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px } .sumt small { font-size: 14px; color: var(--muted); white-space: nowrap }
+.tiny { flex: none; display: flex; align-items: flex-end; gap: 2.5px; height: 40px } .tiny i { width: 3.5px; min-height: 3.5px; border-radius: 9px; background: var(--k) }
 .year { padding: 18px 14px 14px; border-radius: 28px; background: var(--tile) }
 .say { display: flex; align-items: flex-end; gap: 12px; padding: 0 4px; min-height: 62px } .say p { padding-bottom: 5px; font-size: 15px; line-height: 1.3 } .say small { display: block; font-size: 14.5px; color: var(--muted) }
 .cols { display: grid; grid-template-columns: repeat(12, 1fr); margin-top: 14px }
@@ -238,7 +239,7 @@ h1 span { font-weight: 350 }
 #dock { position: fixed; z-index: 20; left: 50%; bottom: max(14px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); display: flex; padding: 6px; border-radius: 99px; background: var(--tile); box-shadow: var(--lift) } #dock[hidden] { display: none }
 #dock .pill { top: 6px; bottom: 6px }
 #dock button { position: relative; z-index: 1; display: grid; justify-items: center; align-content: center; gap: 1px; width: 84px; height: 56px; border-radius: 99px; font-size: 13px; font-weight: 650; color: var(--muted); transition: color .25s var(--ease) }
-#dock [aria-current] { color: var(--on-solid) } #dock .bdg { position: absolute; top: 4px; left: 50%; margin-left: 8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--dept); color: var(--on-dept); font-size: 13px; line-height: 18px; text-align: center }
+#dock [aria-current], #dock .main { color: var(--on-solid) } #dock .main { background: var(--solid) } #dock .bdg { position: absolute; top: 4px; left: 50%; margin-left: 8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--dept); color: var(--on-dept); font-size: 13px; line-height: 18px; text-align: center }
 
 /* sheet: transitions.dev, "Drawer / sheet" */
 .overlay { position: fixed; inset: 0; z-index: 50; background: var(--veil); opacity: 0; pointer-events: none; transition: opacity .25s var(--ease) }
@@ -248,8 +249,11 @@ h1 span { font-weight: 350 }
 .grab { flex: none; padding: 10px var(--gut) 8px; touch-action: none; cursor: grab } .grab::before { content: ""; display: block; width: 40px; height: 5px; margin: 0 auto 10px; border-radius: 9px; background: var(--muted); opacity: .45 }
 .grab .row { align-items: flex-start } .grab h2 { font-size: 27px; line-height: 1.08; letter-spacing: -.025em } .grab h2 span { font-weight: 350 } .grab .meta { margin-top: 4px }
 .in { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px var(--gut) max(28px, env(safe-area-inset-bottom, 0px)) }
-.count { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; margin-top: 16px } .count i { aspect-ratio: 1; border-radius: 50%; background: var(--cell); animation: dot .4s var(--spring) backwards; animation-delay: calc(.12s + var(--i) * 18ms) }
-.count .u { background: var(--k) } .count .h { background: linear-gradient(90deg, var(--k) 50%, var(--cell) 0) } .count .w { background: repeating-linear-gradient(135deg, var(--k) 0 2px, var(--soft) 2px 5px) } .count .x { background: var(--amber) }
+.count { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; margin-top: 16px } .count i { aspect-ratio: 1; border-radius: 50%; background: var(--tile); box-shadow: inset 0 0 0 1.5px var(--open); animation: dot .4s var(--spring) backwards; animation-delay: calc(.12s + var(--i) * 18ms) }
+.count :is(.u, .x) { box-shadow: none } .count .u { background: var(--k) } .count .h { background: linear-gradient(90deg, var(--k) 50%, var(--tile) 0) } .count .w { background: repeating-linear-gradient(135deg, var(--k) 0 2px, var(--soft) 2px 5px) } .count .x { background: var(--amber) }
+
+/* what else a screen can do */
+.opt { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 56px; padding: 0 20px; border-radius: 24px; background: var(--tile); font-weight: 650 }
 
 /* toast: transitions.dev, "Toast open / close" */
 #toast { position: fixed; z-index: 60; left: 50%; bottom: 100px; width: max-content; max-width: calc(100vw - 32px); padding: 13px 20px; border-radius: 99px; background: var(--solid); color: var(--on-solid); font-size: 15px; font-weight: 650; text-align: center; opacity: 0; pointer-events: none; transform: translate(-50%, 16px) scale(.97); transition: opacity .25s var(--ease), transform .25s var(--ease) }

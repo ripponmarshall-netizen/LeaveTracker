@@ -47,6 +47,7 @@ const I = {
   inbox: svg('<path d="M4 13l2.6-7.4h10.8L20 13v5.5H4zM4 13h4.6l1.4 2.6h4l1.4-2.6H20"/>'), log: svg('<circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3 2"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'), people: svg('<circle cx="9" cy="8.5" r="3.4"/><path d="M2.8 19c.5-3.6 3-5.4 6.2-5.4s5.7 1.8 6.2 5.4M16 5.5a3.2 3.2 0 010 6M17.8 14.2c1.9.7 3.1 2.3 3.4 4.8"/>'),
   bars: svg('<path d="M6 19v-6M12 19V5M18 19v-9"/>', 20, 3), theme: svg('<circle cx="12" cy="12" r="8.3"/><path d="M12 3.7a8.3 8.3 0 010 16.6z" fill="currentColor"/>'),
+  more: svg('<path d="M5 8h14M5 12h14M5 16h9"/>'),
   check: '<span class="check">' + svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 20, 2.6) + "</span>",
 };
 const split = (s) => { const at = s.lastIndexOf(" ") + 1; return `<span>${esc(s.slice(0, at))}</span>${esc(s.slice(at))}`; };
@@ -117,16 +118,16 @@ function glide(box, change) {
 let uid = 0;
 function sky(b) {
   const n = Math.ceil(Math.max(b.allowed, b.taken + b.waiting)), id = ++uid, share = Math.max(0, Math.min(1, b.left / (b.allowed || 1)));
-  const groups = Math.floor((n - 1) / 5), step = 170 / (n - 1 + groups * 0.8), r = Math.min(4.3, step * 0.52);
+  const groups = Math.floor((n - 1) / 5), step = 150 / (n - 1 + groups * 0.8), r = Math.min(4.3, step * 0.52);
   let dots = "";
   for (let i = 0; i < n; i++) {
-    const at = ((185 + (i + Math.floor(i / 5) * 0.8) * step) * Math.PI) / 180, used = b.taken - i;
-    const fill = i >= b.allowed ? "var(--amber)" : used >= 1 ? "var(--k)" : used > 0 ? `url(#h${id})` : i < b.taken + b.waiting ? `url(#w${id})` : "var(--cell)";
-    dots += `<circle class="ray" style="--i:${i}" cx="${(88 + 80 * Math.cos(at)).toFixed(2)}" cy="${(112 + 80 * Math.sin(at)).toFixed(2)}" r="${r.toFixed(2)}" fill="${fill}"/>`;
+    const at = ((195 + (i + Math.floor(i / 5) * 0.8) * step) * Math.PI) / 180, used = b.taken - i;
+    const fill = i >= b.allowed ? "var(--amber)" : used >= 1 ? "var(--k)" : used > 0 ? `url(#h${id})` : i < b.taken + b.waiting ? `url(#w${id})` : "none";
+    dots += `<circle class="ray" style="--i:${i}" cx="${(88 + 76 * Math.cos(at)).toFixed(2)}" cy="${(108 + 76 * Math.sin(at)).toFixed(2)}" r="${(fill === "none" ? r - 0.5 : r).toFixed(2)}" fill="${fill}" ${fill === "none" ? 'stroke="var(--open)" stroke-width="1.2"' : ""}/>`;
   }
-  return `<svg class="sky" aria-hidden="true" viewBox="0 25 176 87"><defs>
+  return `<svg class="sky" aria-hidden="true" viewBox="0 26 176 86"><defs>
     <radialGradient id="g${id}"><stop offset=".45" stop-color="var(--glow)" stop-opacity=".95"/><stop offset="1" stop-color="var(--glow)" stop-opacity="0"/></radialGradient>
-    <linearGradient id="h${id}"><stop offset=".5" stop-color="var(--k)"/><stop offset=".5" stop-color="var(--cell)"/></linearGradient>
+    <linearGradient id="h${id}"><stop offset=".5" stop-color="var(--k)"/><stop offset=".5" stop-color="var(--open)"/></linearGradient>
     <pattern id="w${id}" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3.2" height="3.2" fill="var(--soft)"/><rect width="1.5" height="3.2" fill="var(--k)"/></pattern></defs>
     <g class="body" style="--sink:${((1 - share) * 52).toFixed(1)}px"><circle cx="88" cy="112" r="70" fill="url(#g${id})"/><circle cx="88" cy="112" r="44" fill="var(--k)"/></g>${dots}</svg>`;
 }
@@ -180,7 +181,7 @@ function recordHtml(p) {
   return `<p class="meta upd ${old ? "old" : ""}">Updated ${short(upd)} at ${h % 12 || 12}:${pad(min)} ${h < 12 ? "am" : "pm"}${old ? ". Recent leave may not be on it yet." : ""}</p>
     ${stripHtml((d) => { const e = on(list, d); return `<button class="day${dayCls(list, d)}" data-d="${d}" aria-pressed="${d === TODAY}" aria-label="${says(e, d)}"><small>${WD[wd(d)]}</small><span class="c">${dom(d)}</span></button>`; })}
     <div class="${c}"><div class="swap" aria-live="polite">${inner}</div></div>
-    <div class="suns">${sunTile(sums(p, "d"))}${sunTile(sums(p, "s"))}</div>
+    <div class="suns">${sunTile(sums(p, "s"))}${sunTile(sums(p, "d"))}</div>
     <section><div class="head"><h2>Leave in ${YEAR}</h2>${tabs("Show", [["m", "Month"], ["y", "Year"]], "m", "mode")}</div>
       <div class="cal"></div><div class="list spells"></div>
       <p class="note">Tap a spell of leave to find it on the calendar, or a month in the year to open it.</p></section>`;
@@ -280,14 +281,26 @@ const view = $("#view"), dock = $("#dock");
 const ME = "JFB12034";
 function memberScreen() {
   const p = who(ME);
-  view.innerHTML = `<div class="title"><h1>${split(p.name)}</h1><p class="meta">${metaOf(p)}</p></div>${recordHtml(p)}`;
+  view.innerHTML = `${titleHtml(p.name, metaOf(p))}${recordHtml(p)}`;
   wireRecord(view, p);
 }
 
+/* Everything else the app does today, kept one tap away. */
+const MORE = {
+  member: ["Check for updates", "Check another number", "Staff sign in"],
+  officer: ["Choose the year", "Rank allowances", "Import members", "Download", "Change password", "Sign out"],
+  supt: ["Choose the year", "Choose a station", "Change log", "Download as a spreadsheet", "Change password", "Sign out"],
+};
+const titleHtml = (name, meta) => `<div class="title"><div><h1>${split(name)}</h1><p class="meta">${meta}</p></div><button class="round" data-more aria-label="More">${I.more}</button></div>`;
+view.addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-more]");
+  if (b) openSheet("<h2><span>Also</span> here</h2>", `<div class="list">${MORE[role].map((x) => `<button class="opt">${x}${I.open}</button>`).join("")}</div>`, b, () => $$(".opt", panel).forEach((x) => (x.onclick = () => toast(`"${x.textContent}" isn't in this sample`))));
+});
+
 const personRow = (p, i) => { const s = sums(p, "s"), d = sums(p, "d"), cell = (b) => `<span class="fig k-${b.k} ${b.over ? "neg" : ""}"><span aria-hidden="true">${b.over ? "−" : ""}${num(Math.abs(b.left))}</span><span class="sr">${NAME[b.k]}: ${days(Math.abs(b.left))} ${b.over ? "over" : "left"}</span></span>`;
   return `<button class="person" data-emp="${p.emp}" data-key="${p.emp}"><i title="Place on the nominal roll">${p.no}</i><span><b>${esc(p.name)}</b><small>${p.rank} · ${p.station}</small></span>${cell(s)}${cell(d)}</button>`; };
-const totalTile = (k, label) => { const m = byMonth(), top = Math.max(1, ...m.map((x) => x[k])); return `<div class="tile sumt k-${k}"><span class="lab">${label}</span><div class="foot"><div><span class="big" data-total="${k}">${digits(num(total(k)))}</span><small><br>days taken</small></div><div class="tiny" data-tiny="${k}" aria-hidden="true">${m.map((x) => `<i style="height:${(x[k] / top) * 100}%"></i>`).join("")}</div></div></div>`; };
-const awayHtml = (d) => { const a = awayOn(d); return a.length ? `<ul class="awaylist">${a.map(({ p, e }) => `<li class="k-${e.k}"><i></i><span><b>${esc(p.name)}</b><br><small>${NAME[e.k]}, back ${long(add(e.b, 1))}</small></span></li>`).join("")}</ul>` : '<ul class="awaylist"><li>Nobody is on leave</li></ul>'; };
+const totalTile = (k, label) => { const m = byMonth(), top = Math.max(1, ...m.map((x) => x[k])); return `<div class="tile sumt k-${k}"><span class="lab">${label}</span><span class="big" data-total="${k}">${digits(num(total(k)))}</span><div class="foot"><small>days taken</small><div class="tiny" data-tiny="${k}" aria-hidden="true">${m.map((x) => `<i style="height:${(x[k] / top) * 100}%"></i>`).join("")}</div></div></div>`; };
+const awayHtml = (d) => { const a = awayOn(d); return a.length ? `<ul class="awaylist">${a.slice(0, 5).map(({ p, e }) => `<li class="k-${e.k}"><i></i><span><b>${esc(p.name)}</b><span class="sr">, ${NAME[e.k].toLowerCase()} leave</span></span><small>back ${long(add(e.b, 1))}</small></li>`).join("")}${a.length > 5 ? `<li>and ${a.length - 5} more</li>` : ""}</ul>` : '<ul class="awaylist"><li>Nobody is on leave</li></ul>'; };
 const awayTitle = (d) => { const n = awayOn(d).length; return `${n || "Nobody"} away ${d === TODAY ? "today" : `on ${long(d)}`}`; };
 
 function grantHtml(g, open) {
@@ -296,14 +309,14 @@ function grantHtml(g, open) {
     <button class="g-top" aria-expanded="${open}"><span><b>${esc(p.name)}</b><small>${p.rank} · ${p.station}</small></span><span class="d">${range(g.a, g.b)}</span></button>
     <div class="fold body2" ${open ? "" : "data-shut inert"}><div><div class="g-in">
       <div class="reqs" role="img" aria-label="${days(g.days)} asked for, ${range(g.a, g.b)}">${list.map((d, i) => `<div class="band wait ${i ? "jl" : ""} ${i < list.length - 1 ? "jr" : ""}" ${i ? "" : `style="grid-column:${((wd(d) + 6) % 7) + 1}"`}><span class="c" style="--i:${i}"><span>${dom(d)}</span></span></div>`).join("")}</div>
-      <div class="after ${after < 0 ? "over" : ""}"><span class="big" data-left>${num(b.left)}</span><p><b data-word>days left now, of ${b.allowed}</b><br>This is ${days(g.days)}, so ${after < 0 ? `they'd be ${days(-after)} over` : `${days(after)} after it`}.</p></div>
+      <div class="after ${after < 0 ? "over" : ""}"><span class="big" data-left>${num(b.left)}</span><p><b data-word>days left now, of ${b.allowed}</b><br><span data-so>This is ${days(g.days)}, so ${after < 0 ? `they'd be ${days(-after)} over` : `${days(after)} after it`}.</span></p></div>
       <p class="by">Granted by ${esc(g.by)}${g.note ? `. “${esc(g.note)}”` : ""}</p>
       <div class="btns"><button class="btn" data-no>Don't approve</button><button class="btn main" data-yes>Approve</button></div>
     </div></div></div></article></div></div>`;
 }
 const waitingWord = () => (grants.length ? `<span>To approve</span> ${grants.length}` : "<span>All</span> approved");
 function officerScreen() {
-  view.innerHTML = `<div class="title"><h1>${split("Leave records")}</h1><p class="meta">Signed in as the leave officer</p></div>
+  view.innerHTML = `${titleHtml("Leave records", "Signed in as the leave officer")}
     ${stripHtml((d) => { const a = awayOn(d); return `<button class="day away${d === TODAY ? " now" : ""}" data-d="${d}" aria-pressed="${d === TODAY}" aria-label="${long(d)}, ${a.length} away"><small>${WD[wd(d)]}</small><span class="c">${dom(d)}</span><span class="who">${a.slice(0, 4).map(({ e }) => `<i class="k-${e.k}"></i>`).join("")}</span></button>`; })}
     <section style="margin-top:8px"><div class="head"><h2 class="swap" id="awayt">${awayTitle(TODAY)}</h2></div><div><div class="swap" id="awayl">${awayHtml(TODAY)}</div></div></section>
     <section class="panelblue" id="approvals"><div class="head"><h2 id="wt">${waitingWord()}</h2></div><div id="grants">${grants.map((g, i) => grantHtml(g, !i)).join("") || '<p class="done">Nothing is waiting.</p>'}</div></section>
@@ -350,6 +363,7 @@ async function approve(box, g, list) {
   const b = sums(p, "d");
   popTo($("[data-left]", box), num(Math.abs(b.left)));
   $("[data-word]", box).textContent = b.over ? `days over the ${b.allowed} allowed` : `days left now, of ${b.allowed}`;
+  $("[data-so]", box).textContent = `${num(b.left + g.days)} before this leave.`;
   popTo($('[data-total="d"]'), num(total("d")));
   list();
   toast(`Approved. It's on ${p.name}'s record.`);
@@ -383,7 +397,7 @@ let sort = "t", group = "station";
 function suptScreen() {
   const m = byMonth(), top = Math.max(...m.map((x) => x.s + x.d)), best = m.findIndex((x) => x.s + x.d === top);
   const say = (i) => `<b>days taken in ${MONTH[i]}</b><small>${num(m[i].s)} sick, ${num(m[i].d)} departmental</small>`;
-  view.innerHTML = `<div class="title"><h1>${split("Division overview")}</h1><p class="meta">${people.length} active members, ${YEAR}</p></div>
+  view.innerHTML = `${titleHtml("Division overview", `${people.length} active members, ${YEAR}`)}
     <section style="margin-top:20px"><div class="year"><div class="say"><span class="big" id="mn">${digits(num(top))}</span><p class="swap" id="ms">${say(best)}</p></div>
       <div class="cols" role="group" aria-label="Days of leave by month">${m.map((x, i) => `<button class="col" data-m="${i}" aria-pressed="${i === best}" aria-label="${MONTH[i]}: ${num(x.s)} sick, ${num(x.d)} departmental"><span class="tr">${["d", "s"].map((k) => (x[k] ? `<i class="k-${k}" style="--i:${i};height:${((x[k] / top) * 100).toFixed(1)}%"></i>` : "")).join("")}</span><small>${MON[i][0]}</small></button>`).join("")}</div>
       <div class="key"><span class="k-s"><i></i>Sick</span><span class="k-d"><i></i>Departmental</span></div></div></section>
@@ -415,7 +429,7 @@ function suptScreen() {
 
 /* ---------------------------------------------------- dock and routing */
 const DOCK = {
-  officer: [["members", "Find", I.find], ["approvals", "Approvals", I.inbox], ["-log", "Log", I.log], ["-add", "Add", I.plus]],
+  officer: [["members", "Find", I.find], ["approvals", "Approvals", I.inbox], ["-log", "Log", I.log], ["-add", "Add", I.plus, "main"]],
   supt: [["members", "Members", I.people], ["totals", "Totals", I.bars], ["approvals", "Waiting", I.inbox]],
 };
 const badge = () => { const b = $("#dock [data-to=approvals]"); if (!b) return; $(".bdg", b)?.remove(); if (grants.length) b.insertAdjacentHTML("beforeend", `<span class="bdg">${grants.length}</span>`); };
@@ -423,14 +437,13 @@ function drawDock(role) {
   const items = DOCK[role];
   dock.hidden = !items;
   if (!items) return;
-  dock.innerHTML = `<span class="pill" aria-hidden="true"></span>${items.map(([to, l, icon]) => `<button data-to="${to}">${icon}${l}</button>`).join("")}`;
-  badge();
+  dock.innerHTML = `<span class="pill" aria-hidden="true"></span>${items.map(([to, l, icon, c], i) => `<button data-to="${to}" class="${c || ""}" ${role === "supt" && !i ? "aria-current" : ""}>${icon}${l}</button>`).join("")}`;
+  badge(); movePill(dock, false);
 }
 dock.addEventListener("click", (ev) => {
   const b = ev.target.closest("button"); if (!b) return;
   if (b.dataset.to[0] === "-") return toast(b.dataset.to === "-log" ? "The change log isn't in this sample" : "Adding a member isn't in this sample");
-  $$("button", dock).forEach((x) => x.toggleAttribute("aria-current", x === b));
-  movePill(dock);
+  if (role === "supt") { $$("button", dock).forEach((x) => x.toggleAttribute("aria-current", x === b)); movePill(dock); }
   if (b.dataset.to === "members" && $("#q")) $("#q").focus({ preventScroll: true });
   $(`#${b.dataset.to}`).scrollIntoView({ behavior: still.matches ? "auto" : "smooth", block: "start" });
 });

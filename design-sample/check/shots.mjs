@@ -86,10 +86,12 @@ for (const [name, br] of [["webkit", wk], ["chromium", cr]]) if (name === PART) 
     say(scheme, "after approving:", await p.locator("#wt").innerText(), "| total", await p.locator('[data-total="d"]').innerText(), "| Damion", await p.locator('[data-emp="JFB19015"]').innerText());
     await p.locator('[data-emp="JFB19015"]').click(); await pause(p, 1300); await shot("sheet");
     await p.locator(".panel [data-kind=d]").click(); await pause(p, 900); await shot("sheet-sun"); await p.locator("[data-close]").click(); await pause(p, 300);
-    say("back to member sheet:", await p.locator(".panel h2").innerText()); await p.locator("[data-close]").click(); await pause(p, 400);
+    say("back to member sheet:", await p.locator(".panel h2").first().innerText()); await p.locator("[data-close]").click(); await pause(p, 400);
     await p.locator("[data-no]").first().click({ force: true }).catch((e) => say("no", e.message)); await pause(p, 600); await p.locator("#sendno").click(); await shot("decline"); await p.locator("#why").fill("Cover needed"); await p.locator("#sendno").click(); await pause(p, 1500); say("after declining:", await p.locator("#wt").innerText());
     await p.locator("[data-yes]").last().click(); await pause(p, 3500); say("last:", await p.locator("#wt").innerText(), "|", await p.locator("#grants").innerText());
-    await p.goto(URL_ + "#supt"); await p.reload(); await pause(p, 1300); await p.locator('.col[data-m="8"]').click(); await p.locator('.sortby [data-v="d"]').click(); await pause(p, 160); await shot("glide"); await pause(p, 600);
+    await p.goto(URL_ + "#supt"); await p.reload(); await pause(p, 1300); await p.locator("[data-more]").click(); await pause(p, 600); await shot("more");
+    const h = await p.locator(".grab").boundingBox(); await p.mouse.move(120, h.y + 20); await p.mouse.down(); await p.mouse.move(120, h.y + 120, { steps: 5 }); await p.mouse.move(120, h.y + 330, { steps: 5 }); await p.mouse.up(); await pause(p, 500); say("sheet after a drag down:", await p.locator("#sheet").getAttribute("data-state"));
+    await p.locator('.col[data-m="8"]').click(); await p.locator('.sortby [data-v="d"]').click(); await pause(p, 160); await shot("glide"); await pause(p, 600);
     await p.locator('[data-to="totals"]').click(); await p.locator('.groupby [data-v="rank"]').click(); await pause(p, 1200); await shot("totals");
   }
   await c.close();
