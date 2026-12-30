@@ -386,8 +386,11 @@ try {
   await sh.getByRole("radio", { name: "Details" }).click();
   await sh.getByRole("button", { name: "Delete member" }).click();
   await pg2.locator("[role=alertdialog]").getByRole("button", { name: "Delete" }).click();
-  await pg2.locator(".lt-modal.is-sheet.is-closing").waitFor();
-  if (!(await pg2.getByText("Andre Clarke", { exact: true }).count())) throw new Error("UI delete: the list changed before the sheet slid away");
+  // Looked for on every frame, and both at once: the slide lasts 180 ms, less
+  // than the half second a locator can leave between looks.
+  const stillListed = await pg2.waitForFunction(() => document.querySelector(".lt-modal.is-sheet.is-closing")
+    && { yes: [...document.querySelectorAll(".lt-member-name")].some((e) => e.textContent === "Andre Clarke") }, null, { polling: "raf" });
+  if (!(await stillListed.jsonValue()).yes) throw new Error("UI delete: the list changed before the sheet slid away");
   await sh.waitFor({ state: "detached" });
   await pg2.waitForFunction(() => ![...document.querySelectorAll(".lt-member-name")].some((e) => e.textContent === "Andre Clarke"));
   if (!(await locked(false))) throw new Error("UI: page still locked after the sheet closed");
