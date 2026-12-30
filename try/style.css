@@ -1187,7 +1187,9 @@ select.lt-input.is-small {
 }
 .lt-cal-nav > span {
   min-width: 42px;
+  padding-inline: 5px;
   font-size: 17px;
+  line-height: 1.1;
   font-weight: 700;
   text-align: center;
 }
@@ -3193,8 +3195,7 @@ select.lt-input.is-small {
     animation-delay: 0s !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-delay: 0s !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
   }
 }
 @media (forced-colors: active) {

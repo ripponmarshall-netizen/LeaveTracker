@@ -2710,13 +2710,14 @@ function MonthGrid({ entries, year, month, pick, focus, onDay }) {
 /* A record's leave as a month or the whole year. The same dot is the same
    day, so going from one to the other each day flies to its new place.
    `onDay(date)`: a month's days can be tapped to choose dates (the boxes to
-   type them in are always there too). */
-function Calendar({ entries, year, pick, focus, onDay }) {
+   type them in are always there too). `onYear(by)`: turning past December or
+   January goes on to the next year or the last, opening at month `opens`. */
+function Calendar({ entries, year, pick, focus, onDay, onYear, opens }) {
   const cy = L.currentYear();
   const at = pick || (focus && entries.find((e) => e.id === focus)) || null;
   const goTo = at && L.yearOf(at.start_date) === +year ? +at.start_date.slice(5, 7) - 1 : null;
   const [mode, setMode] = useState(() => (pick || +year === cy ? "month" : "year"));
-  const [month, setMonth] = useState(() => goTo ?? (+year === cy ? +L.todayISO().slice(5, 7) - 1 : 0));
+  const [month, setMonth] = useState(() => goTo ?? opens ?? (+year === cy ? +L.todayISO().slice(5, 7) - 1 : 0));
   const [from, setFrom] = useState(0); // which side the month came in from
   const box = useRef(null), was = useRef(null);
   const show = (m, slide = true) => {
@@ -2746,12 +2747,12 @@ function Calendar({ entries, year, pick, focus, onDay }) {
         { duration: 460, delay: i * 5, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" });
     });
   }, [mode]);
-  const nav = (by, label) => html`<button type="button" class="lt-icon-btn is-quiet" aria-label=${label} disabled=${month + by < 0 || month + by > 11}
-    onClick=${() => show(month + by)}><${ChevronIcon} size=${16} dir=${by < 0 ? "left" : "right"} /></button>`;
+  const nav = (by, label) => html`<button type="button" class="lt-icon-btn is-quiet" aria-label=${label} disabled=${(month + by < 0 || month + by > 11) && !onYear}
+    onClick=${() => (month + by < 0 || month + by > 11 ? onYear(by) : show(month + by))}><${ChevronIcon} size=${16} dir=${by < 0 ? "left" : "right"} /></button>`;
   return html`<div ref=${box} class="lt-calendar">
     <div class="lt-cal-bar">
       <${SegToggle} small label="Calendar" value=${mode} onChange=${(v) => turn(v)} options=${[{ v: "month", l: "Month" }, { v: "year", l: "Year" }]} />
-      ${mode === "month" && html`<div class="lt-cal-nav">${nav(-1, "Month before")}<span aria-live="polite">${L.MONTH_NAMES[month].slice(0, 3)}</span>${nav(1, "Month after")}</div>`}
+      ${mode === "month" && html`<div class="lt-cal-nav">${nav(-1, "Month before")}<span aria-live="polite">${L.MONTH_NAMES[month].slice(0, 3)}${+year === cy ? "" : ` ${year}`}</span>${nav(1, "Month after")}</div>`}
     </div>
     ${mode === "month"
       ? html`<div key=${month} class=${cx("lt-cal-page", from && "is-turned")} style=${{ "--from": `${from * 28}px` }}><${MonthGrid} entries=${entries} year=${year} month=${month} pick=${pick} focus=${focus} onDay=${onDay} /></div>`
@@ -4793,6 +4794,7 @@ function GrantSheet({ member, onClose, onSent }) {
   const setDate = (k) => (e) => {
     const v = e.currentTarget.value;
     setError("");
+    setLook(null);
     setF((p) => {
       const n = { ...p, [k]: v };
       if (k === "start_date" && v && (!n.end_date || n.end_date < v)) n.end_date = v;
@@ -4800,6 +4802,9 @@ function GrantSheet({ member, onClose, onSent }) {
       return n;
     });
   };
+  // The calendar can be turned on to another year without choosing a date in it.
+  const [look, setLook] = useState(null); // { year, opens }
+  const shownYear = look?.year ?? year;
   // On the calendar: one tap is the first day, a later one the last.
   const half = useRef(false);
   const tapDay = (d) => {
@@ -4852,7 +4857,8 @@ function GrantSheet({ member, onClose, onSent }) {
             <b>${L.fmtNum(b.taken)}</b> taken${b.waiting ? html`, <b>${L.fmtNum(b.waiting)}</b> waiting for approval` : ""}${b.allowed != null ? "" : ", no allowance set"}
           <//>
         </div>
-        <div class="lt-card"><${Calendar} key=${year} entries=${onPlanner} year=${year} pick=${picked} onDay=${tapDay} />
+        <div class="lt-card"><${Calendar} key=${shownYear} entries=${onPlanner} year=${shownYear} pick=${picked} onDay=${tapDay}
+          opens=${look?.opens} onYear=${(by) => setLook({ year: shownYear + by, opens: by > 0 ? 0 : 11 })} />
         <${PlannerKey} kinds=${KIND_LIST.filter((k) => k.key === L.GRANT_KIND)} waiting=${waiting.length > 0} pick />
         <p class="lt-hint">Tap the first day, then the last, or type the dates below.</p></div>
         ${inYear.length > 0 && html`<div class="lt-list">
