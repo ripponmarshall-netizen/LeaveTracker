@@ -104,7 +104,7 @@ if (PART === "new" || PART === "old") {
   await step("view", async () => { await p.locator(".lt-orow").nth(1).click(); await p.waitForTimeout(500); await shot(p, "view"); }); await p.context().close();
 }
 if (PART === "desk") {
-  const D = { viewport: { width: 1366, height: 860 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false };
+  const more = async () => {}; const D = { viewport: { width: 1366, height: 860 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false };
   let p = await open("", D);
   await step("lookup", async () => { await shot(p, "lookup"); await p.locator("#emp").fill("120"); await shot(p, "lookup-typing"); await p.locator("#emp").fill("12034"); await p.keyboard.press("Enter"); await p.waitForTimeout(1500); await shot(p, "record", true); await p.getByRole("radio", { name: "Year" }).click(); await shot(p, "record-year", true); }); await p.context().close();
   p = await open("officer", D); await step("officer", async () => { await shot(p, "officer", true); await p.locator(".lt-member").nth(3).click(); await shot(p, "sheet"); await esc(p); }); await p.context().close();
@@ -114,10 +114,10 @@ if (PART === "desk") {
 if (PART === "widths") for (const w of [320, 360, 390, 430, 720, 960, 1280]) for (const role of ["", "signin", "officer", "asp", "supt"]) {
   const p = await open(role === "signin" ? "" : role, { viewport: { width: w, height: 800 }, isMobile: w < 700 });
   await step(w + role, async () => {
-    if (role === "signin") { await p.goto(`http://localhost:${PORT}/#admin`); await p.waitForTimeout(700); }
+    if (role === "signin") { await p.goto(`http://localhost:${PORT}/#admin`); await p.waitForTimeout(1500); }
     const look = async (n) => { const r = await p.evaluate(() => { const W = document.documentElement.clientWidth, t = (x) => (x.className?.baseVal ?? x.className) || x.tagName; const sr = ".lt-strip,svg,.sr-only"; return { over: document.documentElement.scrollWidth - W, out: [...document.querySelectorAll("#app *")].filter((x) => { const b = x.getBoundingClientRect(); return b.width && !x.closest(sr) && (b.right > W + 1 || b.left < -1); }).slice(0, 4).map(t), cut: [...document.querySelectorAll("button,h1,h2,h3,b,small,span,p,dt,dd")].filter((x) => x.scrollWidth > x.clientWidth + 1 && x.clientWidth && getComputedStyle(x).display !== "inline" && !x.closest(sr + ",.lt-digits")).slice(0, 6).map((x) => t(x) + ":" + x.textContent.trim().slice(0, 24)) }; }); if (r.over > 0 || r.out.length || r.cut.length) say("width", w, n, JSON.stringify(r)); };
     await look(role || "lookup");
-    if (role === "") { await p.locator("#emp").fill("12034"); await p.keyboard.press("Enter"); await p.waitForTimeout(1200); await look("record"); await p.getByRole("radio", { name: "Year" }).click(); await p.waitForTimeout(700); await look("year"); }
+    if (role === "") { await p.locator("#emp").fill("12034"); await p.keyboard.press("Enter"); await p.waitForTimeout(1800); await look("record"); await p.getByRole("radio", { name: "Year" }).click(); await p.waitForTimeout(700); await look("year"); }
     if (role === "officer") { await p.locator(".lt-member").nth(3).click(); await p.waitForTimeout(700); await look("sheet"); }
     if (role === "asp") { await p.locator(".lt-member").nth(3).click(); await p.waitForTimeout(700); await look("grant sheet"); }
     if (w === 320 || w === 720) await p.screenshot({ path: `shots/w${w}-${role || "record"}.png` });
@@ -128,7 +128,7 @@ if (PART === "reduce") for (const role of ["", "officer", "supt"]) {
   const p = await open(role, { reducedMotion: "reduce" }), run = () => p.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length);
   if (!role) { await p.locator("#emp").fill("12034"); await p.keyboard.press("Enter"); await p.waitForTimeout(200); await p.getByRole("radio", { name: "Year" }).click(); }
   if (role === "officer") { await p.locator(".lt-panel").getByRole("button", { name: "Approve", exact: true }).first().click(); }
-  await p.waitForTimeout(80); say("reduce motion", role || "record", "running:", await run());
+  await p.waitForTimeout(400); say("reduce motion", role || "record", "running:", await run());
   await p.screenshot({ path: `shots/reduce-${role || "record"}.png` }); await p.context().close();
 }
 say("finished", tag); await save(); await br.close(); server.close(); process.exit(0);
