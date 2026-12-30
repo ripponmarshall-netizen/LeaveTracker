@@ -3,7 +3,8 @@
    #me      their record: what's left, what's taken, when it was updated
    #admin   staff sign in: the leave officer keeps the records, Assistant
             Superintendents grant departmental leave for the leave officer
-            to approve, and the Superintendent sees everything read only
+            to approve, and the Superintendent sees everything and grants
+            departmental leave the same way
    Every screen opens with a warm band (Band) holding its title and its one
    main thing, curving into the page below. One dot is one day in an
    allowance; the planner draws the year. Coral is sick leave and indigo is
@@ -24,7 +25,7 @@ import { api, DEMO, DEMO_PASSWORD, DEMO_ACCOUNTS } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "4.0";
+const VERSION = "4.1";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -1838,8 +1839,7 @@ function ApprovalsButton({ grants, onClick }) {
 }
 
 /* One grant of leave. `mode`: "approve" (the leave officer decides),
-   "mine" (the Assistant Superintendent who granted it: withdraw while it
-   waits) or "view" (read only). `member` (the officer's copy) adds their
+   "mine" (whoever granted it: withdraw while it waits) or "view" (read only). `member` (the officer's copy) adds their
    balance and any leave it overlaps. */
 function GrantCard({ g, mode = "view", member, onDone }) {
   const [remarks, setRemarks] = useState(g.remarks || []);
@@ -1874,7 +1874,7 @@ function GrantCard({ g, mode = "view", member, onDone }) {
     }
   };
   const reject = async () => {
-    if (!reason.trim()) return setError("Say why, so the Assistant Superintendent knows.");
+    if (!reason.trim()) return setError("Say why, so whoever granted it knows.");
     setBusy("reject");
     setError("");
     try {
@@ -1933,7 +1933,7 @@ function GrantCard({ g, mode = "view", member, onDone }) {
       onAdd=${(r) => setRemarks((x) => [...x, r])} onDelete=${(id) => setRemarks((x) => x.filter((r) => r.id !== id))} />
     ${mode === "approve" && html`
       <${Collapse} open=${rejecting}>
-        <${Field} label="Why not? The Assistant Superintendent sees this.">
+        <${Field} label=${`Why not? ${g.granted_name || "Whoever granted it"} sees this.`}>
           <textarea class="lt-input" maxlength="500" value=${reason}
             onInput=${(e) => { setReason(e.currentTarget.value); setError(""); }} />
         <//>
@@ -1988,7 +1988,7 @@ function ApprovalsDialog({ members, onClose, onDecided }) {
   };
   return html`<${Modal} label="Approvals" maxWidth=${560} onClose=${onClose}>
     ${(close) => html`
-      <${ModalHead} title="Leave to approve" sub="Departmental leave granted by the Assistant Superintendents. It goes on the member's record when you approve it." onClose=${close} />
+      <${ModalHead} title="Leave to approve" sub="Departmental leave granted by the Superintendent and the Assistant Superintendents. It goes on the member's record when you approve it." onClose=${close} />
       <div class="lt-tabs">
         <${SegToggle} full label="Show" value=${tab} onChange=${setTab} options=${[{ v: "pending", l: "Waiting" }, { v: "decided", l: "Decided" }]} />
       </div>
@@ -1997,7 +1997,7 @@ function ApprovalsDialog({ members, onClose, onDecided }) {
           ? html`<div class="lt-error" role="alert">${error} <button type="button" class="lt-link" onClick=${() => load(tab)}>Try again</button></div>`
           : html`<div class="lt-empty" aria-label="Loading"><${Spinner} /></div>`
         : !rows.length
-          ? html`<div class="lt-empty">${tab === "pending" ? "Nothing waiting. Leave an Assistant Superintendent grants shows here for you to approve." : "Nothing decided yet."}</div>`
+          ? html`<div class="lt-empty">${tab === "pending" ? "Nothing waiting. Leave the Superintendent or an Assistant Superintendent grants shows here for you to approve." : "Nothing decided yet."}</div>`
           : html`<div key=${tab} class="lt-list lt-swap">
               ${rows.map((g) => html`<${FoldRow} key=${g.id} leaving=${leaving.includes(g.id)}>
                 <${GrantCard} g=${g} mode=${tab === "pending" ? "approve" : "view"} onDone=${() => done(g)}
@@ -2091,9 +2091,38 @@ function GrantMemberRow({ m, i = 0, year, onOpen }) {
   </button>`;
 }
 
+/* A member as the grant screens need them, from the Superintendent's full
+   list: departmental leave only, with the grants still waiting for them. */
+const forGrant = (m, grants) => m && ({
+  ...m,
+  entries: m.entries.filter((e) => e.kind === L.GRANT_KIND),
+  pending: (grants || []).filter((g) => g.emp_no === m.emp_no && g.status === "pending"),
+});
+/* Leave waiting for the leave officer, as the planner and the lists draw it. */
+const asWaiting = (pending) => (pending || []).map((p) => ({ ...p, id: `p${p.id}`, kind: L.GRANT_KIND, waiting: true }));
+
+/* The Superintendent: who to grant leave to. */
+function GrantPicker({ members, onPick, onClose }) {
+  const [q, setQ] = useState("");
+  const list = L.sortMembers(members.filter((m) => L.matches(m, q)), "roll");
+  const year = L.currentYear();
+  return html`<${Modal} label="Grant leave" maxWidth=${560} onClose=${onClose}>
+    ${(close) => html`
+      <${ModalHead} title="Grant leave" sub="Choose a member. It goes to the leave officer, and onto the member's record once they approve it." onClose=${close} />
+      <div class="lt-picker">
+        <${SearchBar} q=${q} setQ=${setQ} />
+        ${list.length
+          ? html`<div class="lt-list is-rows">${list.map((m, i) => html`<${GrantMemberRow} key=${m.emp_no} i=${i} m=${m} year=${year} onOpen=${() => onPick(m.emp_no)} />`)}</div>`
+          : html`<div class="lt-empty">No members match “${q}”.</div>`}
+        <p class="lt-note">Figures are departmental days left in ${year}, after any grants waiting for approval.</p>
+      </div>`}
+  <//>`;
+}
+
 /* Grant one member departmental leave: their balance and leave for the
    year it starts in (grants waiting included), then the dates. */
 function GrantSheet({ member, onClose, onSent }) {
+  const me = useContext(MeContext);
   const today = L.todayISO();
   const rm = useRemarks(member.emp_no);
   const [f, setF] = useState({ start_date: today, end_date: today, days: "1", note: "" });
@@ -2103,7 +2132,7 @@ function GrantSheet({ member, onClose, onSent }) {
   const year = L.parseDate(f.start_date) ? L.yearOf(f.start_date) : L.currentYear();
   const b = L.grantBalance(member, member.pending, year);
   const calDays = L.daysInclusive(f.start_date, f.end_date);
-  const waiting = member.pending.map((p) => ({ ...p, id: `p${p.id}`, kind: L.GRANT_KIND, waiting: true }));
+  const waiting = asWaiting(member.pending);
   const onPlanner = useMemo(() => [...member.entries, ...waiting], [member]);
   // The dates being chosen, outlined on the planner as they're picked.
   const picked = L.daysInclusive(f.start_date, f.end_date) ? f : null;
@@ -2169,7 +2198,7 @@ function GrantSheet({ member, onClose, onSent }) {
             ${!e.waiting && (rm.groups.entry[e.id] || []).length > 0 && html`<${EntryRemarks} rm=${rm} emp=${member.emp_no} e=${e} />`}
           </div>`)}
         </div>`}
-        <${MemberRemarks} rm=${rm} member=${member} hideEmpty />
+        ${me?.role === "asupt" && html`<${MemberRemarks} rm=${rm} member=${member} hideEmpty />`}
         <form onSubmit=${send} novalidate class="lt-grantform">
           <div class="lt-row2">
             <${Field} label="First day"><input class="lt-input" type="date" value=${f.start_date} onInput=${setDate("start_date")} /><//>
@@ -2180,7 +2209,7 @@ function GrantSheet({ member, onClose, onSent }) {
               : "Worked out from the dates. Change it for half days or days that don't count."}>
             <${DaysInput} value=${f.days} onInput=${(e) => { const v = e.currentTarget.value; setManualDays(true); setError(""); setF((p) => ({ ...p, days: v })); }} />
           <//>
-          <${Field} label="Note for the leave officer (optional)" hint="For the leave officer (the Superintendent can see it too). It isn't put on the member's record.">
+          <${Field} label="Note for the leave officer (optional)" hint=${`${me?.role === "supt" ? "For the leave officer." : "For the leave officer (the Superintendent can see it too)."} It isn't put on the member's record.`}>
             <textarea class="lt-input" maxlength="500" value=${f.note} onInput=${(e) => { const v = e.currentTarget.value; setF((p) => ({ ...p, note: v })); }} />
           <//>
           ${error && html`<div class="lt-error" role="alert">${error}</div>`}
@@ -2195,7 +2224,9 @@ function GrantSheet({ member, onClose, onSent }) {
 
 /* --------------------------------------- the Superintendent's overview */
 /* Who's taking the most: every active member's sick and departmental leave
-   in a year, in any order, by station or by rank. Nothing can be changed. */
+   in a year, in any order, by station or by rank. They grant departmental
+   leave from here too, for the leave officer to approve; nothing else on a
+   record can be changed. */
 const OV_COLS = [
   { key: "name", label: "Member" },
   { key: "rank", label: "Rank", wide: true },
@@ -2221,13 +2252,17 @@ function OverviewArea({ me }) {
   const [by, setBy] = useState("station");
   const [open, setOpen] = useState(null);
   const [logOpen, setLogOpen] = useState(false);
+  const [picking, setPicking] = useState(false); // choosing who to grant leave
+  const [granting, setGranting] = useState(null); // an emp_no
+  const [mine, setMine] = useState([]); // the grants they made themselves
   const [at, go] = useParts(["lt-members", "lt-groups", "lt-waiting"]);
   const load = async () => {
     setError("");
     try {
-      const [m, g] = await Promise.all([api.overviewMembers(), api.listGrants()]);
+      const [m, g, own] = await Promise.all([api.overviewMembers(), api.listGrants(), api.myGrants().catch(() => [])]);
       setMembers(m);
       setGrants(g);
+      setMine(own);
     } catch (e) {
       setError(e.message);
     }
@@ -2245,6 +2280,9 @@ function OverviewArea({ me }) {
   const groups = L.groupStats(scope, by);
   const sortBy = (key) => setSort((cur) => (cur.key === key ? { key, dir: -cur.dir } : { key, dir: sortDir(key) }));
   const member = open && (members || []).find((m) => m.emp_no === open);
+  const [allMine, setAllMine] = useState(false);
+  const decided = mine.filter((g) => g.status !== "pending");
+  const grantTo = granting && forGrant(active.find((m) => m.emp_no === granting), grants);
   const download = () => {
     saveFile(`leave-overview-${year}${station ? "-" + station.toLowerCase().replace(/[^a-z0-9]+/g, "-") : ""}.csv`, "text/csv", L.statsCsv(rows, year));
     showToast("Downloaded");
@@ -2269,6 +2307,7 @@ function OverviewArea({ me }) {
       <//>
       <${Section} id="lt-members" aria-label="Members">
         <${SectionHead} title=${`Leave taken in ${year}`} right=${html`<div class="lt-ov-actions">
+          <button type="button" class="lt-btn is-primary is-sm in-dock" onClick=${() => setPicking(true)} disabled=${!grants}><${PlusIcon} size=${16} /> Grant leave</button>
           <button type="button" class="lt-link" onClick=${() => setLogOpen(true)}>Change log</button>
           <button type="button" class="lt-link" onClick=${download} disabled=${!rows.length}>Download as a spreadsheet</button>
         </div>`} />
@@ -2329,12 +2368,17 @@ function OverviewArea({ me }) {
             : html`<div class="lt-empty">${members ? "Nothing to show." : html`<${Spinner} />`}</div>`}
         <//>
         <${Section} id="lt-waiting">
-          <${SectionHead} title="Waiting for the leave officer" subtitle="Departmental leave the Assistant Superintendents have granted, not yet approved" />
+          <${SectionHead} title="Waiting for the leave officer" subtitle="Departmental leave you or the Assistant Superintendents have granted, not yet approved" />
           ${grants == null
             ? !error && html`<div class="lt-empty"><${Spinner} /></div>`
             : grants.length
-              ? html`<div class="lt-list">${grants.map((g) => html`<${GrantCard} key=${g.id} g=${g} />`)}</div>`
+              ? html`<div class="lt-list">${grants.map((g) => html`<${GrantCard} key=${g.id} g=${g} mode=${g.granted_email === me.email ? "mine" : "view"} onDone=${load} />`)}</div>`
               : html`<div class="lt-empty">Nothing waiting.</div>`}
+          ${decided.length > 0 && html`<div class="lt-own">
+            <${SectionHead} title="Your grants, decided" subtitle="The newest first" />
+            <div class="lt-list">${(allMine ? decided : decided.slice(0, 3)).map((g) => html`<${GrantCard} key=${g.id} g=${g} mode="mine" onDone=${load} />`)}</div>
+            ${decided.length > 3 && !allMine && html`<button type="button" class="lt-btn is-block" onClick=${() => setAllMine(true)}>Show all ${decided.length}</button>`}
+          </div>`}
         <//>
       </div>
       </div>
@@ -2343,8 +2387,13 @@ function OverviewArea({ me }) {
       { id: "m", label: "Members", icon: html`<${PeopleIcon} size=${21} />`, on: at === "lt-members", onClick: () => go("lt-members") },
       { id: "g", label: "Totals", icon: html`<${BarsIcon} size=${19} />`, on: at === "lt-groups", onClick: () => go("lt-groups") },
       { id: "w", label: "Waiting", icon: html`<${InboxIcon} size=${21} />`, on: at === "lt-waiting", badge: grants?.length, onClick: () => go("lt-waiting") },
+      { id: "n", label: "Grant leave", short: "Grant", main: true, icon: html`<${PlusIcon} size=${22} />`, onClick: () => grants && setPicking(true) },
     ]} />
-    ${member && html`<${ViewSheet} member=${member} initialYear=${year} onClose=${() => setOpen(null)} />`}
+    ${member && html`<${ViewSheet} member=${member} initialYear=${year} pending=${(grants || []).filter((g) => g.emp_no === member.emp_no)}
+        onGrant=${member.active && grants ? () => setGranting(member.emp_no) : null} onClose=${() => setOpen(null)} />`}
+    ${picking && html`<${GrantPicker} members=${active.map((m) => forGrant(m, grants))} onClose=${() => setPicking(false)}
+        onPick=${setGranting} />`}
+    ${grantTo && html`<${GrantSheet} member=${grantTo} onClose=${() => setGranting(null)} onSent=${() => { setPicking(false); load(); }} />`}
     ${logOpen && html`<${LogDialog} onClose=${() => setLogOpen(false)} />`}`;
 }
 
@@ -2396,12 +2445,14 @@ function OverviewRow({ r, pos, sortKey, onOpen }) {
   </button>`;
 }
 
-/* One member's record, read only (the Superintendent). */
-function ViewSheet({ member, initialYear, onClose }) {
+/* One member's record (the Superintendent): to read, and to grant them
+   departmental leave from. */
+function ViewSheet({ member, initialYear, pending = [], onGrant, onClose }) {
   const [year, setYear] = useState(initialYear);
   const rm = useRemarks(member.emp_no);
   const years = useMemo(() => yearChoices(L.yearsFor(member), year), [member, year]);
   const sum = L.summarise(member, year);
+  const waiting = asWaiting(pending.filter((g) => L.yearOf(g.start_date) === year));
   const joined = L.joinYear(member.emp_no);
   const meta = [member.emp_no, L.rankLabel(member.rank), member.station, joined && `Joined ${joined}`].filter(Boolean).join(" · ");
   return html`<${Modal} sheet label=${member.full_name} maxWidth=${560} onClose=${onClose}>
@@ -2411,20 +2462,23 @@ function ViewSheet({ member, initialYear, onClose }) {
         <div class="lt-meta">${meta}</div>
       <//>
       <${UpdatedLine} iso=${member.updated_at} />
+      ${onGrant && html`<button type="button" class="lt-btn is-primary is-block" onClick=${onGrant}><${PlusIcon} size=${18} /> Grant departmental leave</button>`}
       <div class="lt-inline">
         <h2 class="lt-head-title">Leave in ${year}</h2>
         <${YearPick} value=${year} years=${years} onChange=${setYear} />
       </div>
       <div key=${year} class="lt-swap">
         <${Balances} sum=${sum} />
-        <div class="lt-card"><${Planner} entries=${member.entries} year=${year} /></div>
+        <div class="lt-card"><${Planner} entries=${[...member.entries, ...waiting]} year=${year} />
+          ${waiting.length > 0 && html`<${PlannerKey} waiting />`}</div>
+        ${waiting.length > 0 && html`<div class="lt-list">${waiting.map((e) => html`<div key=${e.id}><${EntryRow} e=${e} /></div>`)}</div>`}
         ${sum.entries.length
           ? html`<div class="lt-list">${sum.entries.map((e) => html`<${FoldRow} key=${e.id}>
               <${EntryRow} e=${e} /><${EntryRemarks} rm=${rm} emp=${member.emp_no} e=${e} /><//>`)}</div>`
           : html`<div class="lt-empty">No leave recorded in ${year}.</div>`}
       </div>
       <${MemberRemarks} rm=${rm} member=${member} />
-      <p class="lt-note">Read only, apart from remarks. Changes are made by the leave officer.</p>
+      <p class="lt-note">Leave you grant waits for the leave officer to approve. Only the leave officer changes a record.</p>
     `}
   <//>`;
 }

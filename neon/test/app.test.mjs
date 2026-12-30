@@ -3,7 +3,7 @@
    every call the app makes, as the officer and as the public, then the
    lookup, officer list, promotion and rank-allowance screens; then the
    other staff: an Assistant Superintendent grants departmental leave, the
-   leave officer approves it, and the Superintendent looks, read only; and
+   leave officer approves it, and the Superintendent looks and grants; and
    staff remarks on members, on leave and on grants.
    Run: DATABASE_URL=postgres://… node neon/test/app.test.mjs
    The database is wiped first, so never point this at the live one.
@@ -467,7 +467,7 @@ try {
       "the Assistant Superintendent sees what was approved, and why one wasn't");
     await api.signOut();
 
-    // The Superintendent: everything, changes nothing.
+    // The Superintendent: sees everything, and grants departmental leave.
     await api.signIn("supt@example.com", "supt-pass-1");
     ok((await api.whoAmI()).role === "supt" && (await api.isAdmin()) === false, "the Superintendent signs in as one");
     const all = await api.overviewMembers();
@@ -477,7 +477,14 @@ try {
     ok((await api.getLog()).entries.length > 20 && (await api.listGrants({ status: "decided" })).length === 3, "reads the change log and the grants");
     await fails(api.saveEntry("JFB14027", leave("11-02", "11-02", 1)), /can't do that/, "can't change a record");
     await fails(api.listMembers(), /can't do that/, "or open the leave officer's side");
-    await fails(api.grantMembers(), /can't do that/, "or grant leave");
+    await fails(api.grantMembers(), /can't do that/, "or an Assistant Superintendent's");
+    const g4 = await api.sendGrant("JFB14027", leave("11-23", "11-24", 2));
+    ok((await api.listGrants()).some((g) => g.id === g4 && g.granted_name === "Supt. A. Wildman") && (await api.myGrants()).map((g) => g.id).join() === String(g4),
+      "grants departmental leave, which waits for the leave officer");
+    await fails(api.approveGrant(g4), /can't do that/, "can't approve it, their own included");
+    await fails(api.rejectGrant(g4, "No"), /can't do that/, "or turn it down");
+    await api.withdrawGrant(g4);
+    ok((await api.listGrants()).length === 0 && (await api.myGrants())[0].status === "withdrawn", "but can withdraw it while it waits");
 
     // Anyone can change their own password; it signs out every other device.
     await fails(api.changePassword("wrong", "lime-harbour-kettle"), /current password isn't right/, "change password: the current one must be right");
@@ -576,6 +583,38 @@ try {
   if (out) await desk.screenshot({ path: `${out}/E9b-overview-member.png` });
   await desk.keyboard.press("Escape"); await vs.waitFor({ state: "detached" });
   console.log("✓ UI: the Superintendent sorts everyone's leave any way, by station, downloads it, and can't change leave (only add remarks)");
+
+  // UI: the Superintendent grants leave, from the button and from a member; the leave officer approves.
+  await desk.getByRole("button", { name: "Grant leave" }).click();
+  const pick = desk.getByRole("dialog", { name: "Grant leave", exact: true }); await pick.waitFor();
+  await pick.getByRole("searchbox").fill("kerry");
+  if ((await pick.locator(".lt-member").count()) !== 1) throw new Error("UI grant picker: search");
+  await pick.locator(".lt-member", { hasText: "Kerry-Ann Brown" }).click();
+  const sg = desk.getByRole("dialog", { name: "Grant leave to Kerry-Ann Brown" }); await sg.waitFor();
+  await sg.getByLabel("First day").fill(`${cy}-11-23`); await sg.getByLabel("Last day").fill(`${cy}-11-24`);
+  if (out) { await desk.waitForTimeout(500); await desk.screenshot({ path: `${out}/E9c-supt-grant.png` }); }
+  await sg.getByRole("button", { name: "Send to the leave officer" }).click();
+  await sg.waitFor({ state: "detached" }); await pick.waitFor({ state: "detached" });
+  const own = desk.locator("#lt-waiting .lt-grant", { hasText: "Kerry-Ann Brown" }); await own.getByRole("button", { name: "Withdraw" }).waitFor();
+  await desk.locator(".lt-orow", { hasText: "Kerry-Ann Brown" }).click(); await vs.waitFor();
+  await vs.getByText("Waiting for approval").first().waitFor();
+  if (await vs.getByRole("button", { name: /Approve/ }).count()) throw new Error("UI: the Superintendent is offered Approve");
+  await vs.getByRole("button", { name: "Grant departmental leave" }).click();
+  const sg2 = desk.getByRole("dialog", { name: "Grant leave to Kerry-Ann Brown" }); await sg2.waitFor();
+  await desk.keyboard.press("Escape"); await sg2.waitFor({ state: "detached" });
+  await desk.keyboard.press("Escape"); await vs.waitFor({ state: "detached" });
+  await pg2.reload(); await ab.waitFor();
+  if (!(await ab.textContent()).includes("From Supt. A. Wildman")) throw new Error("UI approvals: doesn't say the Superintendent granted it");
+  await ab.click();
+  await ad.locator(".lt-grant", { hasText: "Kerry-Ann Brown" }).getByRole("button", { name: "Don't approve" }).click();
+  await ad.getByLabel(/Why not\? Supt\. A\. Wildman sees this/).fill("Too few on that watch.");
+  await ad.getByRole("button", { name: "Don't approve" }).click();
+  await ad.getByText("Nothing waiting.").waitFor();
+  await ad.getByRole("button", { name: "Close" }).first().click(); await ad.waitFor({ state: "detached" });
+  await desk.reload(); await desk.locator(".lt-own .lt-grant-reason", { hasText: "Too few on that watch." }).waitFor();
+  await q("delete from leave_requests where granted_email = 'supt@example.com'");
+  await desk.reload(); await desk.locator(".lt-orow").first().waitFor();
+  console.log("✓ UI: the Superintendent grants departmental leave; the leave officer decides, and the reason comes back");
 
   // UI: change password, from the head of any staff screen.
   await desk.getByRole("button", { name: "Change password" }).click();
