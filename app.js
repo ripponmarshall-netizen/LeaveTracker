@@ -26,7 +26,7 @@ import { api, DEMO, DEMO_PASSWORD, DEMO_ACCOUNTS } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "5.0";
+const VERSION = "5.1";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -251,17 +251,28 @@ function Planner({ entries, year, pick, focus, onMonth }) {
   </div>`;
 }
 
-/* One month on the same terms, large enough to read the dates. */
+/* One month on the same terms, large enough to read the dates. With `onDay`
+   each day is a button: Tab reaches one of them, the arrow keys the rest. */
 function MonthGrid({ entries, year, month, pick, focus, onDay }) {
   const first = `${year}-${String(month + 1).padStart(2, "0")}-01`, today = L.todayISO();
   const { days, spells } = useMemo(() => L.plannerMonths(entries, year)[month], [entries, year, month]);
   const says = spells.map(({ e }) => `${e.waiting ? "waiting for approval, " : ""}${lower1(L.KINDS[e.kind]?.label || "Leave")} ${L.fmtRange(e.start_date, e.end_date)}`).join("; ");
-  return html`<div class=${cx("lt-grid", focus && "has-focus", onDay && "is-open")} role="img" aria-label=${`${L.MONTH_NAMES[month]} ${year}: ${says || "no leave"}`}>
-    ${["M", "T", "W", "T", "F", "S", "S"].map((x, i) => html`<small key=${"w" + i}>${x}</small>`)}
-    ${L.datesIn(first, `${first.slice(0, 8)}${days}`).map((iso, i) => {
-      const e = L.leaveOn(entries, iso);
-      return html`<div key=${iso} onClick=${onDay && (() => onDay(iso))} class=${cx("lt-d", dayCls(e, iso), focus && e?.id === focus && "is-focus", iso === today && "is-today", inside(pick, iso) && "is-pick")}
-        style=${i ? undefined : { gridColumnStart: L.weekColumn(iso) + 1 }}><span class="lt-c" data-c=${iso}>${i + 1}</span></div>`;
+  const all = L.datesIn(first, `${first.slice(0, 8)}${days}`);
+  const stop = [pick?.start_date, today].find((d) => all.includes(d)) || first;
+  const step = (ev) => {
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key], cells = [...ev.currentTarget.querySelectorAll("button")];
+    if (!by) return;
+    ev.preventDefault(); // or the sheet scrolls as well
+    cells[cells.indexOf(ev.target) + by]?.focus();
+  };
+  return html`<div class=${cx("lt-grid", focus && "has-focus")} role=${onDay ? "group" : "img"} onKeyDown=${onDay && step} aria-label=${`${L.MONTH_NAMES[month]} ${year}: ${says || "no leave"}`}>
+    ${["M", "T", "W", "T", "F", "S", "S"].map((x, i) => html`<small key=${"w" + i} aria-hidden="true">${x}</small>`)}
+    ${all.map((iso, i) => {
+      const e = L.leaveOn(entries, iso), on = inside(pick, iso);
+      const says = `${L.fmtDay(iso)}${iso === today ? ", today" : ""}${e ? `: ${lower1(L.KINDS[e.kind]?.label || "Leave")}${e.waiting ? ", waiting for approval" : ""}` : ""}`;
+      const tap = onDay && { type: "button", tabIndex: iso === stop ? 0 : -1, "aria-pressed": on ? "true" : "false", "aria-label": says, onClick: () => onDay(iso) };
+      return html`<${onDay ? "button" : "div"} key=${iso} ...${tap || {}} class=${cx("lt-d", dayCls(e, iso), focus && e?.id === focus && "is-focus", iso === today && "is-today", on && "is-pick")}
+        style=${i ? undefined : { gridColumnStart: L.weekColumn(iso) + 1 }}><span class="lt-c" data-c=${iso}>${i + 1}</span><//>`;
     })}
   </div>`;
 }
@@ -600,7 +611,7 @@ function DayCard({ entries, day }) {
     <div class=${cx("lt-nowcard", n.e && kindCls(n.e.kind))}>
       <strong>${n.title}</strong>
       <p>${n.sub}</p>
-      ${n.e && html`<div class="lt-run" aria-hidden="true">${L.datesIn(n.e.start_date, n.e.end_date).slice(0, 62).map((d) => html`<i key=${d}
+      ${n.e && html`<div class="lt-run" aria-hidden="true">${L.datesIn(n.e.start_date, n.e.end_date, 62).map((d) => html`<i key=${d}
         class=${cx(n.e.waiting ? "is-waiting" : d < today && "is-past", here && d === today && "is-here")} />`)}</div>`}
     </div>
   <//>`;

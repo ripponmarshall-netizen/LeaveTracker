@@ -349,6 +349,7 @@ t("on leave now, or the next leave coming", () => {
 t("one day at a time: who's away, and what a day holds", () => {
   assert.deepEqual(L.datesIn("2026-12-30", "2027-01-02"), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
   assert.deepEqual(L.datesIn("2026-03-02", "2026-03-01"), []);
+  assert.deepEqual(L.datesIn("2000-01-01", "2099-12-31", 2), ["2000-01-01", "2000-01-02"]);
   assert.equal(L.addDays("2028-02-28", 1), "2028-02-29");
   assert.equal(L.addDays("2026-03-01", -1), "2026-02-28");
   assert.deepEqual([L.weekColumn("2026-12-28"), L.weekColumn("2027-01-03"), L.fmtDay("2026-12-30")], [0, 6, "Wed 30 Dec"]);

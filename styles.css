@@ -1244,7 +1244,7 @@ select.lt-input.is-small {
   min-height: 26px;
   border-radius: 9px;
 }
-:is(.lt-pl-month, .lt-grid).is-open {
+.lt-pl-month.is-open {
   cursor: pointer;
 }
 .lt-pl-month > * {
