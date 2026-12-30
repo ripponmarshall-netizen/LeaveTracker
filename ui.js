@@ -377,7 +377,9 @@ export function Modal({ onClose, sheet, label, maxWidth = 520, zIndex = 70, role
     setTimeout(() => onCloseRef.current?.(), prefersReducedMotion() ? 0 : 180);
   }, []);
   const closeRef = useRef(close);
-  useEffect(() => {
+  // Before it's painted, so an Escape pressed at once closes this one and
+  // not the dialog under it.
+  useLayoutEffect(() => {
     const entry = { close: closeRef, el: ref };
     stack.push(entry);
     lockPage();
