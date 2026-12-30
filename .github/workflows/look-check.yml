@@ -1,0 +1,30 @@
+name: New look pictures
+# Temporary, on its own branch. Pictures and checks of the on-device demo with made-up people; never touches the site, the API or the database.
+on:
+  push:
+    branches: [claude/new-look-check]
+permissions:
+  contents: write # only to put the pictures on their own branch
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: f1a2976ac66815480c426a40ae5c1b370ebd2ebd, path: old }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          npm i --no-save --no-audit --no-fund --no-package-lock playwright@1.65.2 axe-core@4
+          npx playwright install --with-deps chromium webkit
+      - run: |
+          for a in "new light" "new dark" "desk light" "desk dark" "widths light" "reduce light"; do timeout 420 node look-check/shots.mjs $a & done; wait
+          test -n "$(git log -1 --format=%B | grep '\[old\]')" && timeout 300 node look-check/shots.mjs old light || true
+      - name: Put the pictures on their own branch
+        if: always()
+        run: |
+          cd shots && echo "$GITHUB_SHA" > sha.txt
+          git init -q -b pictures && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures of the new look"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" pictures:refs/heads/claude/leave-tracker-new-look-pictures
