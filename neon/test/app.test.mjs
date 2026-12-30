@@ -386,8 +386,11 @@ try {
   await sh.getByRole("radio", { name: "Details" }).click();
   await sh.getByRole("button", { name: "Delete member" }).click();
   await pg2.locator("[role=alertdialog]").getByRole("button", { name: "Delete" }).click();
-  await pg2.locator(".lt-modal.is-sheet.is-closing").waitFor();
-  if (!(await pg2.getByText("Andre Clarke", { exact: true }).count())) throw new Error("UI delete: the list changed before the sheet slid away");
+  // Looked for on every frame, and both at once: the slide lasts 180 ms, less
+  // than the half second a locator can leave between looks.
+  const stillListed = await pg2.waitForFunction(() => document.querySelector(".lt-modal.is-sheet.is-closing")
+    && { yes: [...document.querySelectorAll(".lt-member-name")].some((e) => e.textContent === "Andre Clarke") }, null, { polling: "raf" });
+  if (!(await stillListed.jsonValue()).yes) throw new Error("UI delete: the list changed before the sheet slid away");
   await sh.waitFor({ state: "detached" });
   await pg2.waitForFunction(() => ![...document.querySelectorAll(".lt-member-name")].some((e) => e.textContent === "Andre Clarke"));
   if (!(await locked(false))) throw new Error("UI: page still locked after the sheet closed");
@@ -530,6 +533,10 @@ try {
   // Dates can be tapped on the calendar: the first day, then the last.
   await gs.locator(".lt-grid .lt-d").nth(9).click(); await gs.locator(".lt-grid .lt-d").nth(12).click();
   if ((await gs.getByLabel("Days counted").inputValue()) !== "4" || !(await gs.getByLabel("First day").inputValue()).endsWith("-10") || !(await gs.getByLabel("Last day").inputValue()).endsWith("-13")) throw new Error("UI grant sheet: tapping days didn't choose them");
+  // And on into next year, past December, with that year's balance.
+  while (!(await gs.locator(".lt-grid").getAttribute("aria-label")).startsWith(`January ${cy + 1}`)) await gs.getByRole("button", { name: "Month after" }).click();
+  await gs.locator(".lt-grid .lt-d").nth(4).click();
+  if ((await gs.getByLabel("First day").inputValue()) !== `${cy + 1}-01-05` || !(await gs.getByText(`Departmental leave in ${cy + 1}`).count())) throw new Error("UI grant sheet: next January can't be tapped");
   await gs.getByLabel("First day").fill(`${cy}-11-16`);
   await gs.getByLabel("Last day").fill(`${cy}-11-18`);
   if ((await gs.getByLabel("Days counted").inputValue()) !== "3") throw new Error("UI grant sheet: days not worked out from the dates");
