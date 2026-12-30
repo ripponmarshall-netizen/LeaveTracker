@@ -41,7 +41,7 @@ It runs on **Neon** (Postgres), free plan: the project `flat-hall-77771182`, bra
 6. **Publish the site.** Repo → Settings → Pages → Deploy from a branch → `main`, `/ (root)` → Save. It appears at `https://ripponmarshall-netizen.github.io/LeaveTracker/` after a minute or two.
 7. **Add to Home Screen** on an iPhone (Share → Add to Home Screen) for the app icon: circles in yellow, indigo and coral on peach. A phone that already has it keeps the old icon until it's removed and added again.
 
-**Changing a password:** anyone signed in taps **Change password** under their name (at least 10 characters). That signs them out on every other device. **A forgotten password or a lost phone:** SQL Editor →
+**Changing a password:** anyone signed in taps **Change password** (on a phone, in the menu beside the title; at least 10 characters). That signs them out on every other device. **A forgotten password or a lost phone:** SQL Editor →
 `update officers set pass_hash = crypt('new long password', gen_salt('bf', 12)) where email = 'officer@example.com';`
 which also signs them out everywhere. A sign-in otherwise lasts 12 hours. After five wrong passwords, sign-in for that email waits 15 minutes.
 
@@ -67,11 +67,11 @@ Use `'supt'` for the Superintendent. The role must be given; an account without 
 
 **Removing one** (retired, transferred): `delete from officers where email = 'first.last@example.com';` Their grants stay, with their name. **A new Assistant Superintendent in the same post** gets their own account; don't share one.
 
-**Granting departmental leave.** An Assistant Superintendent signs in, picks a member, puts in the dates (the days fill in; change them for half days) and an optional note for the leave officer, then **Send to the leave officer**. They see the member's departmental days left (counting anything still waiting) and are asked before sending leave that overlaps or goes over. They never see sick leave or the leave officer's notes.
+**Granting departmental leave.** An Assistant Superintendent signs in, picks a member, chooses the dates (tap the first day and the last on the calendar, or type them; the days fill in, and can be changed for half days) and an optional note for the leave officer, then **Send to the leave officer**. They see the member's departmental days left (counting anything still waiting) and are asked before sending leave that overlaps or goes over. They never see sick leave or the leave officer's notes.
 
 **The Superintendent grants the same way** (v4.1): **Grant leave** (on a phone, **Grant** in the dock) and pick a member, or open a member and tap **Grant departmental leave**. It waits under **Waiting for the leave officer**, where they can withdraw their own, and what the leave officer decided, with any reason, shows under **Your grants, decided**. Only the leave officer can approve; the API refuses it from any other account. No database change is needed, and no new account: it works for the Superintendent's account as it is.
 
-**Approving.** When grants are waiting, the leave officer sees **N grants of leave to approve** at the top of their area (and an **Approvals** button). Each shows who granted it, the note, the member's balance before and after, and any leave it overlaps. **Approve** puts it on the member's record at once, noted "Granted by Asst. Supt. …"; **Don't approve** needs a reason, which whoever granted it sees. **Decided** lists the last 100 decisions. Every step (sent, withdrawn, approved, not approved) is in the change log with who did it.
+**Approving.** When grants are waiting, the leave officer sees **N grants of leave to approve** near the top of their page, the first one open to decide there and then; tapping that line, or **Approvals**, opens the full list. Each shows the days asked for, who granted it, the note, the member's balance before and after, and any leave it overlaps. **Approve** puts it on the member's record at once, noted "Granted by Asst. Supt. …"; **Don't approve** needs a reason, which whoever granted it sees. **Decided** lists the last 100 decisions. Every step (sent, withdrawn, approved, not approved) is in the change log with who did it.
 
 **The Superintendent's overview.** Totals for the year (sick and departmental days and spells, grants waiting), the year month by month (tap a month for its figures; a spell counts in the month it starts), then every active member with sick days and spells, departmental days, spells and days left, and the total. Sort by any column heading (click again to reverse), or with the sort menu on a phone; filter by station; search. **By station** / **By rank** adds up each group, with the average per member, which is the fairer comparison between stations of different sizes. Tap a member for their full record. **Download as a spreadsheet** saves what's on screen, in that order.
 
@@ -108,6 +108,8 @@ The officer's list follows the Division's nominal roll: No. 1 (the Superintenden
 Lowest first: **F/Fr.** Firefighter, **L/Cpl.** Lance Corporal, **Cpl.** Corporal, **Sgt.** Sergeant, **D/O.** District Officer, **Asst. Supt.** Assistant Superintendent, **Supt.** Superintendent (the highest in the Division). The leave officer picks one under a member's **Details**; nobody else can change a rank. To add a rank, add a line to `RANKS` in `logic.js`, in its place in the order.
 
 ### Allowances by rank
+
+On a phone, **Rank allowances**, **Import members** and **Download** are in the menu beside the title; on a computer they're down the left.
 
 Leave officer → **Rank allowances**: one row per rank, with the days of sick and departmental leave a year. Change them whenever the allotment changes, then **Save rank allowances**.
 
