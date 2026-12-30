@@ -210,6 +210,55 @@ export function nowOrNext(entries, today = todayISO()) {
 export function carriedInto(entries, year) {
   return (entries || []).filter((e) => yearOf(e.start_date) < +year && yearOf(e.end_date) >= +year);
 }
+/* ----- one day at a time ----- */
+export function addDays(iso, n) {
+  const d = parseDate(iso);
+  return d ? toISO(new Date(+d + n * 864e5)) : "";
+}
+/* Every date from one to another, both included. */
+export function datesIn(start, end) {
+  return Array.from({ length: daysInclusive(start, end) }, (_, i) => addDays(start, i));
+}
+/* 0 for Monday to 6 for Sunday, as a calendar's columns run here. */
+export const weekColumn = (iso) => (parseDate(iso).getUTCDay() + 6) % 7;
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const weekdayName = (iso) => WEEKDAYS[weekColumn(iso)];
+/* "Wed 30 Dec" */
+export const fmtDay = (iso) => `${weekdayName(iso)} ${fmtRange(iso, iso)}`;
+/* The leave a date falls in; leave on record before leave still waiting. */
+export function leaveOn(entries, iso) {
+  const on = (entries || []).filter((e) => daysInclusive(e.start_date, e.end_date) > 0 && e.start_date <= iso && iso <= e.end_date);
+  return on.find((e) => !e.waiting) || on[0] || null;
+}
+/* Who's on leave on a date: [{ m, e }], first back first. Active members only. */
+export function awayOn(members, iso) {
+  return (members || [])
+    .filter((m) => m.active)
+    .map((m) => ({ m, e: leaveOn(m.entries, iso) }))
+    .filter((x) => x.e)
+    .sort((a, b) => (a.e.end_date < b.e.end_date ? -1 : a.e.end_date > b.e.end_date ? 1 : a.m.full_name.localeCompare(b.m.full_name)));
+}
+/* What a date on a record holds, in words: { e, title, sub }. */
+export function dayNote(entries, iso, today = todayISO()) {
+  const e = leaveOn(entries, iso);
+  const far = (d) => yearOf(d) !== +today.slice(0, 4);
+  if (!e) {
+    const n = nowOrNext(entries, iso);
+    return {
+      e: null,
+      title: iso === today ? "No leave today" : `${fmtDay(iso)}: no leave`,
+      sub: n?.when === "next"
+        ? `Next leave ${iso === today ? (n.inDays === 1 ? "tomorrow" : `in ${n.inDays} days`) : `${fmtDays(n.inDays)} later`}, ${fmtRange(n.e.start_date, n.e.end_date, far(n.e.start_date))}`
+        : `No leave on record after ${iso === today ? "today" : "this"}`,
+    };
+  }
+  const kind = KINDS[e.kind]?.label || "Leave", when = fmtRange(e.start_date, e.end_date, far(e.start_date));
+  const here = e.start_date <= today && today <= e.end_date;
+  if (e.waiting) return { e, title: "Waiting for approval", sub: `${kind}, ${when}` };
+  if (!here) return { e, title: e.end_date < today ? "Leave taken" : "Leave coming up", sub: `${kind}, ${when}` };
+  const togo = daysInclusive(today, e.end_date) - 1;
+  return { e, title: "On leave now", sub: `${kind}, until ${fmtDay(e.end_date)}${togo ? `. ${fmtDays(togo)} to go.` : ", the last day."}` };
+}
 /* Days of each kind month by month, across members. A spell counts in full
    in the month it starts, as in the monthly spreadsheet. */
 export function monthTotals(members, year) {

@@ -346,6 +346,28 @@ t("on leave now, or the next leave coming", () => {
   for (const d of ["2026-12-28", "2026-12-30"]) assert.equal(L.nowOrNext(list, d).when, "now");
   assert.equal(L.nowOrNext(list, "2026-12-31").e.start_date, "2027-01-04");
 });
+t("one day at a time: who's away, and what a day holds", () => {
+  assert.deepEqual(L.datesIn("2026-12-30", "2027-01-02"), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+  assert.deepEqual(L.datesIn("2026-03-02", "2026-03-01"), []);
+  assert.equal(L.addDays("2028-02-28", 1), "2028-02-29");
+  assert.equal(L.addDays("2026-03-01", -1), "2026-02-28");
+  assert.deepEqual([L.weekColumn("2026-12-28"), L.weekColumn("2027-01-03"), L.fmtDay("2026-12-30")], [0, 6, "Wed 30 Dec"]);
+  const spell = (start_date, end_date, more) => ({ kind: "departmental", start_date, end_date, days: 1, ...more });
+  const now = spell("2026-12-28", "2027-01-02"), wait = spell("2026-12-30", "2026-12-30", { waiting: true }), next = spell("2027-01-20", "2027-01-21", { kind: "sick" });
+  assert.equal(L.leaveOn([wait, now], "2026-12-30"), now, "what's on record comes before what's waiting");
+  assert.equal(L.leaveOn([wait, now], "2027-01-03"), null);
+  const m = (full_name, active, ...entries) => ({ full_name, active, entries });
+  assert.deepEqual(L.awayOn([m("Zed", true, now), m("Ann", true, now), m("Off", false, now), m("Bo", true, spell("2026-12-30", "2026-12-30")), m("In", true, next)], "2026-12-30").map((x) => x.m.full_name), ["Bo", "Ann", "Zed"]);
+  const note = (list, d) => { const n = L.dayNote(list, d, "2026-12-30"); return `${n.title} | ${n.sub}`; };
+  assert.equal(note([now, next], "2026-12-30"), "On leave now | Departmental leave, until Sat 2 Jan. 3 days to go.");
+  assert.equal(note([spell("2026-12-29", "2026-12-30")], "2026-12-30"), "On leave now | Departmental leave, until Wed 30 Dec, the last day.");
+  assert.equal(note([next], "2026-12-30"), "No leave today | Next leave in 21 days, 20–21 Jan 2027");
+  assert.equal(note([next], "2027-01-18"), "Mon 18 Jan: no leave | Next leave 2 days later, 20–21 Jan 2027");
+  assert.equal(note([], "2026-12-30"), "No leave today | No leave on record after today");
+  assert.equal(note([wait], "2026-12-30"), "Waiting for approval | Departmental leave, 30 Dec");
+  assert.equal(note([next], "2027-01-20"), "Leave coming up | Sick leave, 20–21 Jan 2027");
+  assert.equal(note([spell("2026-03-02", "2026-03-04")], "2026-03-03"), "Leave taken | Departmental leave, 2–4 Mar");
+});
 t("leave over New Year, and leave month by month", () => {
   const over = { kind: "sick", start_date: "2025-12-30", end_date: "2026-01-02", days: 4 };
   assert.deepEqual(L.carriedInto([over, { kind: "sick", start_date: "2026-01-05", end_date: "2026-01-05", days: 1 }], 2026), [over]);

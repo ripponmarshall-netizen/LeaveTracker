@@ -5,19 +5,20 @@
             Superintendents grant departmental leave for the leave officer
             to approve, and the Superintendent sees everything and grants
             departmental leave the same way
-   Every screen opens with a warm band (Band) holding its title and its one
-   main thing, curving into the page below. One dot is one day in an
-   allowance; the planner draws the year. Coral is sick leave and indigo is
-   departmental, everywhere.
+   One dot is one day, everywhere: in the strip of days, the month, the year
+   and an allowance. A filled dot is leave taken, a striped one is waiting for
+   approval, and a soft band joins the days of one spell. Orange is always
+   sick leave and blue always departmental. A sun stands as high as the share
+   of an allowance that's left.
    Phones get one column and a floating dock; wider screens spread out into
    columns (styles.css), and a member's sheet opens as a panel from the right
    instead of rising from the bottom. */
 import {
-  html, render, useState, useEffect, useRef, useMemo,
+  html, render, useState, useEffect, useLayoutEffect, useRef, useMemo,
   Section, SectionHead, SegToggle, Collapse, FoldRow, SkeletonRows, Modal, ModalHead,
   Field, Switch, Spinner, showToast, ToastHost, askConfirm, ConfirmHost, cx,
   SearchIcon, RefreshIcon, CheckIcon, TrashIcon, ChevronIcon, MarkIcon, EyeIcon, EyeOffIcon,
-  PlusIcon, ArrowIcon, PeopleIcon, InboxIcon, ClockIcon, BarsIcon, KindIcon, Orbs, Split, Dock, useParts, useGlide, prefersReducedMotion,
+  PlusIcon, ArrowIcon, PeopleIcon, InboxIcon, ClockIcon, BarsIcon, MoreIcon, Split, Digits, Swap, Sky, Dawn, Dock, useParts, useGlide, prefersReducedMotion,
 } from "./ui.js";
 import { createContext, useContext } from "./vendor/preact-htm.js";
 import * as L from "./logic.js";
@@ -25,7 +26,7 @@ import { api, DEMO, DEMO_PASSWORD, DEMO_ACCOUNTS } from "./data.js";
 
 const CFG = window.LT_CONFIG || {};
 const CONTACT = CFG.contact || "the Divisional leave officer";
-const VERSION = "4.1";
+const VERSION = "5.0";
 const CREDIT = "Workflow Coaching and Optimisation · Portland Division";
 
 const byName = (a, b) => a.full_name.localeCompare(b.full_name);
@@ -121,7 +122,7 @@ function applyTheme(pref) {
   const t = pref === "auto" ? (media("(prefers-color-scheme: light)") ? "light" : "dark") : pref;
   document.documentElement.setAttribute("data-theme", t);
   // The browser's own bar matches the header (index.html sets it first).
-  document.querySelector("meta[name=theme-color]")?.setAttribute("content", t === "dark" ? "#33347f" : "#4d4fbe");
+  document.querySelector("meta[name=theme-color]")?.setAttribute("content", t === "dark" ? "#111114" : "#f3f3f1");
 }
 function useTheme() {
   const [pref, setPref] = useState(() => store.get("lt:theme") || "auto");
@@ -178,7 +179,7 @@ function Header({ route }) {
   return html`<header class=${cx("lt-header", scrolled && "is-scrolled")}>
     <div class="lt-wrap lt-header-inner">
       <a class="lt-brand" href="#" aria-label="Portland Division Leave Tracker, check your leave">
-        <${MarkIcon} size=${36} />
+        <${MarkIcon} size=${34} />
         <span class="lt-header-title">
           <span class="lt-header-name">Leave Tracker</span>
           <span class="lt-header-sub">Portland Division</span>
@@ -202,9 +203,9 @@ function Footer({ pref, setPref }) {
   </div></footer>`;
 }
 
-/* The warm band every screen opens with, under the header's curve. */
+/* What every screen opens with: its title and its one main thing. */
 function Band({ class: cls, admin, children }) {
-  return html`<section class=${cx("lt-band", cls)}><${Orbs} /><div class="lt-wrap">
+  return html`<section class=${cx("lt-band", cls)}><div class="lt-wrap">
     ${children}
     <${DemoBanner} admin=${admin} />
   </div></section>`;
@@ -223,26 +224,95 @@ function DemoBanner({ admin }) {
 }
 
 /* --------------------------------------------------------- days, drawn */
-/* The year on one sheet, a cell to a day, as on a station's wall: each spell
-   a bar in its kind's colour, weekends a shade darker, today ringed. `pick`
-   ({ start_date, end_date }) outlines dates being chosen; `focus` (an
-   entry's id) picks one spell out from the rest. */
-function Planner({ entries, year, pick, focus }) {
+const dayCls = (e, iso) => e && cx(kindCls(e.kind), "is-on", e.waiting && "is-waiting", e.start_date < iso && "is-from", e.end_date > iso && "is-to");
+const inside = (pick, iso) => pick && pick.start_date <= iso && iso <= pick.end_date;
+
+/* The year on one sheet, a dot to a day, as on a station's wall: each spell
+   joined by a soft band in its kind's colour, weekends a shade darker, today
+   ringed. `pick` ({ start_date, end_date }) outlines dates being chosen;
+   `focus` (an entry's id) picks one spell out from the rest. */
+function Planner({ entries, year, pick, focus, onMonth }) {
   const months = useMemo(() => L.plannerMonths(entries, year), [entries, year]);
   const picked = pick ? L.plannerMonths([pick], year) : null;
   const today = L.todayISO();
-  const now = +today.slice(0, 4) === +year ? { m: +today.slice(5, 7) - 1, d: +today.slice(8) } : null;
   const n = new Set(months.flatMap((m) => m.spells.map((s) => s.e.id))).size;
   const bar = (s, cls, i) => html`<b key=${s.e.id || cls} class=${cls} style=${{ gridColumn: `${s.from + 1} / ${s.to + 2}`, "--i": i }} />`;
   return html`<div class=${cx("lt-planner", focus && "has-focus")} role="img" aria-label=${n ? `${year} planner: ${plural(n, "spell")} of leave, listed below` : `${year} planner, no leave on it`}>
     <div class="lt-pl-month is-axis">${[1, 5, 10, 15, 20, 25, 30].map((d) => html`<span key=${d} style=${{ gridColumn: d + 1 }}>${d}</span>`)}</div>
-    ${months.map((m, i) => html`<div key=${m.name} class="lt-pl-month">
+    ${months.map((m, i) => html`<div key=${m.name} class=${cx("lt-pl-month", onMonth && "is-open")} onClick=${onMonth && (() => onMonth(i))}>
       <span>${m.name}</span>
-      ${Array.from({ length: m.days }, (_, d) => html`<i key=${d} class=${(m.weekday + d) % 7 % 6 === 0 ? "is-end" : ""} style=${{ gridColumn: d + 2 }} />`)}
       ${m.spells.map((s) => bar(s, cx(kindCls(s.e.kind), s.e.waiting && "is-waiting", focus && s.e.id === focus && "is-focus"), i))}
+      ${Array.from({ length: m.days }, (_, d) => {
+        const iso = `${year}-${String(i + 1).padStart(2, "0")}-${String(d + 1).padStart(2, "0")}`, e = L.leaveOn(m.spells.map((s) => s.e), iso);
+        return html`<i key=${d} data-c=${iso} class=${cx((m.weekday + d) % 7 % 6 === 0 && "is-end", dayCls(e, iso), focus && e?.id === focus && "is-focus", iso === today && "is-today")} style=${{ gridColumn: d + 2 }} />`;
+      })}
       ${picked?.[i].spells.map((s) => bar(s, "is-pick", 0))}
-      ${now?.m === i && html`<b class="is-today" style=${{ gridColumn: now.d + 1 }} />`}
     </div>`)}
+  </div>`;
+}
+
+/* One month on the same terms, large enough to read the dates. */
+function MonthGrid({ entries, year, month, pick, focus }) {
+  const first = `${year}-${String(month + 1).padStart(2, "0")}-01`, today = L.todayISO();
+  const { days, spells } = useMemo(() => L.plannerMonths(entries, year)[month], [entries, year, month]);
+  const says = spells.map(({ e }) => `${e.waiting ? "waiting for approval, " : ""}${lower1(L.KINDS[e.kind]?.label || "Leave")} ${L.fmtRange(e.start_date, e.end_date)}`).join("; ");
+  return html`<div class=${cx("lt-grid", focus && "has-focus")} role="img" aria-label=${`${L.MONTH_NAMES[month]} ${year}: ${says || "no leave"}`}>
+    ${["M", "T", "W", "T", "F", "S", "S"].map((x, i) => html`<small key=${"w" + i}>${x}</small>`)}
+    ${L.datesIn(first, `${first.slice(0, 8)}${days}`).map((iso, i) => {
+      const e = L.leaveOn(entries, iso);
+      return html`<div key=${iso} class=${cx("lt-d", dayCls(e, iso), focus && e?.id === focus && "is-focus", iso === today && "is-today", inside(pick, iso) && "is-pick")}
+        style=${i ? undefined : { gridColumnStart: L.weekColumn(iso) + 1 }}><span class="lt-c" data-c=${iso}>${i + 1}</span></div>`;
+    })}
+  </div>`;
+}
+
+/* A record's leave as a month or the whole year. The same dot is the same
+   day, so going from one to the other each day flies to its new place. */
+function Calendar({ entries, year, pick, focus }) {
+  const cy = L.currentYear();
+  const at = pick || (focus && entries.find((e) => e.id === focus)) || null;
+  const goTo = at && L.yearOf(at.start_date) === +year ? +at.start_date.slice(5, 7) - 1 : null;
+  const [mode, setMode] = useState(() => (pick || +year === cy ? "month" : "year"));
+  const [month, setMonth] = useState(() => goTo ?? (+year === cy ? +L.todayISO().slice(5, 7) - 1 : 0));
+  const [from, setFrom] = useState(0); // which side the month came in from
+  const box = useRef(null), was = useRef(null);
+  const show = (m, slide = true) => {
+    if (m === month) return;
+    setFrom(slide ? Math.sign(m - month) : 0);
+    setMonth(m);
+  };
+  // Dates being chosen, or a spell tapped in the list, bring their month up.
+  useEffect(() => {
+    if (goTo != null) show(goTo);
+  }, [goTo, at?.id]);
+  const turn = (to, m = month) => {
+    const ym = `${year}-${String(m + 1).padStart(2, "0")}`;
+    was.current = { ym, rects: new Map([...box.current.querySelectorAll(`[data-c^="${ym}"]`)].map((x) => [x.dataset.c, x.getBoundingClientRect()])) };
+    setFrom(0);
+    setMonth(m);
+    setMode(to);
+  };
+  useLayoutEffect(() => {
+    const w = was.current;
+    was.current = null;
+    if (!w || prefersReducedMotion() || !box.current?.animate) return;
+    box.current.querySelectorAll(`[data-c^="${w.ym}"]`).forEach((x, i) => {
+      const a = w.rects.get(x.dataset.c), b = x.getBoundingClientRect();
+      if (!a || !b.width) return;
+      x.animate([{ transformOrigin: "0 0", transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})` }, { transformOrigin: "0 0", transform: "none" }],
+        { duration: 460, delay: i * 5, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" });
+    });
+  }, [mode]);
+  const nav = (by, label) => html`<button type="button" class="lt-icon-btn is-quiet" aria-label=${label} disabled=${month + by < 0 || month + by > 11}
+    onClick=${() => show(month + by)}><${ChevronIcon} size=${16} dir=${by < 0 ? "left" : "right"} /></button>`;
+  return html`<div ref=${box} class="lt-calendar">
+    <div class="lt-cal-bar">
+      <${SegToggle} small label="Calendar" value=${mode} onChange=${(v) => turn(v)} options=${[{ v: "month", l: "Month" }, { v: "year", l: "Year" }]} />
+      ${mode === "month" && html`<div class="lt-cal-nav">${nav(-1, "Month before")}<span aria-live="polite">${L.MONTH_NAMES[month].slice(0, 3)}</span>${nav(1, "Month after")}</div>`}
+    </div>
+    ${mode === "month"
+      ? html`<div key=${month} class=${cx("lt-cal-page", from && "is-turned")} style=${{ "--from": `${from * 28}px` }}><${MonthGrid} entries=${entries} year=${year} month=${month} pick=${pick} focus=${focus} /></div>`
+      : html`<${Planner} entries=${entries} year=${year} pick=${pick} focus=${focus} onMonth=${(m) => turn("month", m)} />`}
   </div>`;
 }
 function PlannerKey({ kinds = KIND_LIST, waiting, today, pick }) {
@@ -254,15 +324,34 @@ function PlannerKey({ kinds = KIND_LIST, waiting, today, pick }) {
   </div>`;
 }
 
+/* The days around today, to run a thumb along. `cell(date)` says what's under
+   a day ({ cls, says, under }); `value` is the day being looked at. */
+function DayStrip({ value, onPick, cell }) {
+  const today = L.todayISO();
+  const days = useMemo(() => L.datesIn(L.addDays(today, -16), L.addDays(today, 26)), [today]);
+  const box = useRef(null);
+  const centre = (el, smooth) => el && box.current.scrollTo({ left: el.offsetLeft - (box.current.clientWidth - el.offsetWidth) / 2, behavior: smooth && !prefersReducedMotion() ? "smooth" : "auto" });
+  useLayoutEffect(() => centre(box.current?.querySelector(".is-today")), []);
+  return html`<div ref=${box} class="lt-strip" role="group" aria-label="Days">
+    ${days.map((d) => {
+      const c = cell(d);
+      return html`<button key=${d} type="button" class=${cx("lt-day lt-d", c.cls, d === today && "is-today")} aria-pressed=${d === value ? "true" : "false"}
+        aria-label=${`${L.fmtDay(d)}${d === today ? ", today" : ""}: ${c.says}`} onClick=${(ev) => { onPick(d); centre(ev.currentTarget, true); }}>
+        <small>${L.weekdayName(d)}</small><span class="lt-c">${+d.slice(8)}</span>${c.under}
+      </button>`;
+    })}
+  </div>`;
+}
+
 /* An allowance as days to count, ten to a row: used ones filled, ones
    granted but waiting striped, the rest open, any over the allowance amber. */
 function DayCount({ allowed, taken, waiting = 0 }) {
   const n = Math.ceil(Math.max(allowed || 0, taken + waiting));
   if (!n) return null;
-  if (n > 60) return html`<div class="lt-daybar" aria-hidden="true"><i style=${{ width: `${Math.min(100, ((taken + waiting) / (allowed || n)) * 100)}%` }} /></div>`;
+  if (n > 120) return html`<div class="lt-daybar" aria-hidden="true"><i style=${{ width: `${Math.min(100, ((taken + waiting) / (allowed || n)) * 100)}%` }} /></div>`;
   return html`<div class="lt-days" aria-hidden="true">${Array.from({ length: n }, (_, i) => {
     const used = taken - i, over = allowed != null && i >= allowed;
-    return html`<i key=${i} style=${{ "--i": i }} class=${cx(used >= 1 ? "is-used" : used > 0 ? "is-half" : i < taken + waiting && "is-waiting", over && "is-over")} />`;
+    return html`<i key=${i} style=${{ "--i": Math.min(i, 40) }} class=${cx(used >= 1 ? "is-used" : used > 0 ? "is-half" : i < taken + waiting && "is-waiting", over && "is-over")} />`;
   })}</div>`;
 }
 
@@ -354,6 +443,7 @@ function LookupView({ onFound }) {
           <h1 class="lt-title is-big"><${Split} text="Check your leave" /></h1>
           <p class="lt-lede">Sick and departmental leave for this year and the years before: days allowed, taken and left.</p>
         </div>
+        <div class="lt-dawned"><${Dawn} of=${L.isCivilNo(emp) || /^ENO/i.test(emp) ? 4 : 5} lit=${String(emp).replace(/\D/g, "").length} />
         <form class="lt-card" onSubmit=${submit} novalidate>
           <label class="label" for="emp">Employment number<span class="sr-only">, the digits after JFB or ENO</span></label>
           <div ref=${boxRef}>
@@ -370,7 +460,7 @@ function LookupView({ onFound }) {
             <span>Remember my number on this device</span>
             <input type="checkbox" class="lt-switch" checked=${remember} onChange=${(e) => toggleRemember(e.currentTarget.checked)} />
           </label>
-        </form>
+        </form></div>
       </div>
     <//>
     <div class="lt-wrap">
@@ -378,7 +468,7 @@ function LookupView({ onFound }) {
         <${SectionHead} title=${year} right=${html`<span class="lt-head-note">Today is ${L.fmtToday()}</span>`} />
         <div class="lt-lookplan">
           <div class="lt-card"><${Planner} entries=${NO_LEAVE} year=${year} /></div>
-          <p class="lt-note">Your record puts your leave on this planner, a cell to a day, and shows when the leave officer last updated it.
+          <p class="lt-note">Your record puts your leave on this planner, a dot to a day, and shows when the leave officer last updated it.
             Only ${CONTACT} can change a record, so if something looks wrong, speak to them.</p>
         </div>
       <//>
@@ -403,30 +493,78 @@ function UpdatedLine({ iso, onRefresh, busy }) {
   </div>`;
 }
 
-/* A kind of leave as a coloured disc with its sign. */
-function KindMark({ kind, waiting }) {
-  return html`<span class=${cx("lt-kind", kindCls(kind), waiting && "is-waiting")} aria-hidden="true"><${KindIcon} kind=${kind} size=${20} /></span>`;
-}
+/* Leave as a rounded bar in its kind's colour, striped while it waits. */
+const KindBar = ({ kind, waiting }) => html`<i class=${cx("lt-bar", kindCls(kind), waiting && "is-waiting")} aria-hidden="true" />`;
 
-/* One kind of leave: what's left, large, then the allowance day by day. */
-function Balance({ b, title = L.KINDS[b.kind].label, waiting = 0, children }) {
+/* One kind of leave: what's left, large, over a sun standing as high as the
+   share left. With `onOpen`, a tap opens it as days to count. */
+function Balance({ b, title = L.KINDS[b.kind].short, waiting = 0, wide, onOpen, children }) {
   const has = b.allowed != null;
   const big = has ? Math.abs(b.left) : b.taken;
-  return html`<div class=${cx("lt-balance", kindCls(b.kind))}>
-    <h3 class="lt-balance-name"><${KindMark} kind=${b.kind} /><span>${title}</span></h3>
-    <div class=${cx("lt-balance-fig", b.over && "is-over")}>
-      <span class="lt-balance-big"><span key=${L.fmtNum(big)}>${L.fmtNum(big)}</span></span>
-      <span class="lt-balance-unit">${daysWord(big)} ${has ? (b.over ? "over" : "left") : "taken"}</span>
-    </div>
-    <${DayCount} allowed=${b.allowed} taken=${b.taken} waiting=${waiting} />
-    <div class="lt-balance-foot">
-      ${children || (has ? html`<b>${L.fmtNum(b.taken)}</b> of ${L.fmtNum(b.allowed)} used` : "No allowance set")}
-    </div>
-  </div>`;
+  const unit = `${daysWord(big)} ${has ? (b.over ? "over" : "left") : "taken"}`;
+  const Tag = onOpen ? "button" : "div";
+  return html`<${Tag} type=${onOpen ? "button" : undefined} class=${cx("lt-balance", kindCls(b.kind), b.over && "is-over", wide && "is-wide")} onClick=${onOpen}
+    aria-label=${onOpen ? `${L.KINDS[b.kind].label}: ${L.fmtNum(big)} ${unit}${has ? ` of ${L.fmtNum(b.allowed)}` : ", no allowance set"}. Show the days` : undefined}>
+    <span class="lt-balance-name">${title}${onOpen && html`<${ChevronIcon} size=${14} />`}</span>
+    <span class="lt-balance-big"><${Digits} value=${L.fmtNum(big)} /></span>
+    <span class="lt-balance-unit">${unit} ${has ? html`<em>of ${L.fmtNum(b.allowed)}</em>` : null}</span>
+    ${(children || !has) && html`<span class="lt-balance-foot">${children || "No allowance set"}</span>`}
+    <${Sky} allowed=${b.allowed} taken=${b.taken} waiting=${waiting} />
+  <//>`;
 }
 
-function Balances({ sum }) {
-  return html`<div class="lt-balances">${sum.kinds.map((b) => html`<${Balance} key=${b.kind} b=${b} />`)}</div>`;
+/* `name`: whose, for the sheet a tile opens. `pending`: grants waiting. */
+function Balances({ sum, name, pending = NO_LEAVE }) {
+  return html`<div class="lt-balances">${sum.kinds.map((b) => {
+    const waits = pending.filter((e) => e.kind === b.kind), waiting = L.roundHalf(waits.reduce((n, e) => n + Number(e.days), 0));
+    return html`<${Balance} key=${b.kind} b=${b} waiting=${waiting}
+      onOpen=${() => openSheet({ kind: "leave", b, name, year: sum.year, waiting, entries: [...waits, ...sum.entries.filter((e) => e.kind === b.kind)] })} />`;
+  })}</div>`;
+}
+
+/* ----- small sheets, opened from anywhere and kept outside the screens (as
+   modals must be) by SheetHost: one kind of leave as days to count, who's
+   away on a day, and what else a screen can do. */
+const openSheet = (what) => window.dispatchEvent(new CustomEvent("lt-sheet", { detail: what }));
+function SheetHost() {
+  const [open, setOpen] = useState(null);
+  const then = useRef(null); // chosen from a menu, run once the menu has gone
+  useEffect(() => {
+    const on = (e) => {
+      then.current = null;
+      setOpen({ id: Date.now(), ...e.detail });
+    };
+    window.addEventListener("lt-sheet", on);
+    return () => window.removeEventListener("lt-sheet", on);
+  }, []);
+  if (!open) return null;
+  const { b } = open;
+  const heading = { leave: b && L.KINDS[b.kind].label, away: open.day && L.fmtDay(open.day), menu: "Also here" }[open.kind];
+  return html`<${Modal} key=${open.id} sheet label=${heading} maxWidth=${480} zIndex=${80} onClose=${() => { setOpen(null); then.current?.(); }}>
+    ${(close) => html`
+      <${ModalHead} onClose=${close}>
+        <div class="lt-modal-title is-big"><${Split} text=${heading} /></div>
+        ${open.kind !== "menu" && html`<div class="lt-meta">${open.kind === "leave" ? [open.name, open.year].filter(Boolean).join(", ") : `${plural(open.rows.length, "member")} away`}</div>`}
+      <//>
+      ${open.kind === "leave" && html`<div class=${kindCls(b.kind)}>
+        <p class=${cx("lt-say", b.over && "is-over")}><b class="lt-big">${L.fmtNum(b.allowed == null ? b.taken : Math.abs(b.left))}</b>
+          <span><b>${daysWord(b.allowed == null ? b.taken : b.left)} ${b.allowed == null ? "taken" : b.over ? "over" : "left"}</b>
+            <small>${b.allowed == null ? "No allowance set" : `${L.fmtNum(b.taken)} of ${L.fmtNum(b.allowed)} taken`}${open.waiting ? `, ${L.fmtNum(open.waiting)} waiting for approval` : ""}</small></span></p>
+        <${DayCount} allowed=${b.allowed} taken=${b.taken} waiting=${open.waiting} />
+        ${open.entries.length
+          ? html`<div class="lt-list">${open.entries.map((e) => html`<div key=${e.id}><${EntryRow} e=${e} /></div>`)}</div>`
+          : html`<div class="lt-empty">None taken in ${open.year}.</div>`}
+      </div>`}
+      ${open.kind === "away" && html`<div class="lt-list">${open.rows.map(({ m, e }) => html`<div key=${m.emp_no} class="lt-entry">
+        <${KindBar} kind=${e.kind} />
+        <span class="lt-entry-main"><span class="lt-entry-title">${m.full_name}</span>
+          <span class="lt-entry-sub">${[L.KINDS[e.kind]?.label, L.rankLabel(m.rank), m.station].filter(Boolean).join(" · ")}</span></span>
+        <span class="lt-entry-back">back <b>${L.fmtDay(L.addDays(e.end_date, 1))}</b></span>
+      </div>`)}</div>`}
+      ${open.kind === "menu" && html`<div class="lt-list">${open.items.map((x) => html`<button key=${x.label} type="button" class="lt-option" disabled=${x.off}
+        onClick=${() => { then.current = x.onClick; close(); }}>${x.label}<${ChevronIcon} size=${15} /></button>`)}</div>`}
+    `}
+  <//>`;
 }
 
 /* One spell of leave: when, what kind, how many days. */
@@ -434,7 +572,7 @@ function EntryRow({ e, withYear, onClick, pressed }) {
   const Tag = onClick ? "button" : "div";
   return html`<${Tag} type=${onClick ? "button" : undefined} class="lt-entry" onClick=${onClick}
     aria-pressed=${pressed == null ? undefined : pressed ? "true" : "false"}>
-    <${KindMark} kind=${e.kind} waiting=${e.waiting} />
+    <${KindBar} kind=${e.kind} waiting=${e.waiting} />
     <span class="lt-entry-main">
       <span class="lt-entry-title">${L.fmtRange(e.start_date, e.end_date, withYear)}</span>
       <span class="lt-entry-sub">
@@ -451,15 +589,18 @@ function EntryRow({ e, withYear, onClick, pressed }) {
    the one being shown. */
 const yearChoices = (list, shown) => [...new Set([...list, shown])].sort((a, b) => b - a);
 
-/* "On leave now, until 24 Apr", or the next leave coming. */
-function NowOrNext({ entries }) {
-  const n = L.nowOrNext(entries);
-  if (!n) return null;
-  const far = L.yearOf(n.e.start_date) !== L.currentYear();
-  return html`<p class=${cx("lt-next", kindCls(n.e.kind))}><${KindMark} kind=${n.e.kind} />
-    <span>${n.when === "now"
-      ? html`<b>On leave now</b>, until ${L.fmtRange(n.e.end_date, n.e.end_date, L.yearOf(n.e.end_date) !== L.currentYear())}`
-      : html`Next leave <b>${n.inDays === 1 ? "tomorrow" : `in ${n.inDays} days`}</b>: ${L.fmtRange(n.e.start_date, n.e.end_date, far)}`}</span></p>`;
+/* What a day holds: leave under way with its days in a row, or the next
+   leave coming. */
+function DayCard({ entries, day }) {
+  const today = L.todayISO(), n = L.dayNote(entries, day, today), here = n.e && !n.e.waiting && n.e.start_date <= today && today <= n.e.end_date;
+  return html`<${Swap} k=${n.title + n.sub} class="lt-daycard">
+    <div class=${cx("lt-nowcard", n.e && kindCls(n.e.kind))}>
+      <strong>${n.title}</strong>
+      <p>${n.sub}</p>
+      ${n.e && html`<div class="lt-run" aria-hidden="true">${L.datesIn(n.e.start_date, n.e.end_date).slice(0, 62).map((d) => html`<i key=${d}
+        class=${cx(n.e.waiting ? "is-waiting" : d < today && "is-past", here && d === today && "is-here")} />`)}</div>`}
+    </div>
+  <//>`;
 }
 
 function RecordView({ record, onBack, onUpdate }) {
@@ -484,6 +625,11 @@ function RecordView({ record, onBack, onUpdate }) {
     setFocus(null);
   }, [year]);
   const carried = useMemo(() => L.carriedInto(record.entries, year), [record, year]);
+  const [day, setDay] = useState(L.todayISO);
+  const cell = (d) => {
+    const e = L.leaveOn(record.entries, d);
+    return { cls: dayCls(e, d), says: e ? lower1(L.KINDS[e.kind]?.label || "Leave") : "no leave" };
+  };
   const refresh = async () => {
     setBusy(true);
     try {
@@ -509,20 +655,21 @@ function RecordView({ record, onBack, onUpdate }) {
         <div>
           <h1 class="lt-title lt-name"><${Split} text=${record.full_name} /></h1>
           <p class="lt-meta">${meta}</p>
-          <${NowOrNext} entries=${record.entries} />
         </div>
         <${UpdatedLine} iso=${record.updated_at} onRefresh=${refresh} busy=${busy} />
       </div>
+      <${DayStrip} value=${day} onPick=${setDay} cell=${cell} />
+      <${DayCard} entries=${record.entries} day=${day} />
     <//>
     <div class="lt-wrap lt-record">
       <${Section} class="lt-area-balance">
         <${SectionHead} title=${`Balance for ${year}`}
           right=${years.length > 1 && html`<${YearPick} value=${year} years=${years} onChange=${setYear} />`} />
-        <${Balances} sum=${sum} />
+        <${Balances} sum=${sum} name=${record.full_name} />
       <//>
       <${Section} class="lt-area-leave">
         <${SectionHead} title=${`Leave taken in ${year}`} right=${html`<${PlannerKey} today=${year === L.currentYear()} />`} />
-        <div class="lt-card" ref=${planner}><${Planner} entries=${record.entries} year=${year} focus=${focus} />
+        <div class="lt-card" ref=${planner}><${Calendar} key=${year} entries=${record.entries} year=${year} focus=${focus} />
           ${carried.map((e) => html`<p key=${e.id} class="lt-hint">${L.fmtRange(e.start_date, e.end_date, true)} counts in ${L.yearOf(e.start_date)}, the year it started.</p>`)}</div>
         ${kindsThisYear.length > 1 && html`<div class="lt-filter">
           <${SegToggle} small label="Show" value=${showing} onChange=${setFilter}
@@ -531,7 +678,7 @@ function RecordView({ record, onBack, onUpdate }) {
         ${shown.length
           ? html`<div class="lt-list">${shown.map((e) => html`<${EntryRow} key=${e.id} e=${e} pressed=${focus === e.id} onClick=${() => find(e.id)} />`)}</div>`
           : html`<div class="lt-empty">No leave recorded in ${year}.</div>`}
-        <p class="lt-note">${shown.length ? "Tap a spell of leave to find it on the planner. " : ""}Leave counts toward the year it starts in. Something not right? Speak to ${CONTACT}.</p>
+        <p class="lt-note">${shown.length ? "Tap a spell of leave to find it on the calendar, or a month in the year to open it. " : ""}Leave counts toward the year it starts in. Something not right? Speak to ${CONTACT}.</p>
       <//>
       <div class="lt-area-back">
         <button type="button" class="lt-btn is-block" onClick=${onBack}>Check another number</button>
@@ -572,6 +719,7 @@ function AdminView() {
   const [leaving, setLeaving] = useState([]);
   const [grants, setGrants] = useState(null); // departmental leave waiting for approval
   const [approving, setApproving] = useState(false);
+  const [day, setDay] = useState(L.todayISO); // the day in the strip
   const searchRef = useRef(null);
   const asked = useRef(0);
 
@@ -662,7 +810,7 @@ function AdminView() {
       showToast(e.message, { bad: true });
     }
   };
-  const openSheet = (emp, tab = "leave") => {
+  const openMember = (emp, tab = "leave") => {
     setJump(null);
     setSheet({ emp, tab });
   };
@@ -688,25 +836,35 @@ function AdminView() {
   const years = yearChoices([cy + 1, cy, cy - 1, ...(members || []).flatMap((m) => L.yearsFor(m))], year);
   const sortBy = (s) => setSort((cur) => (cur.key === s.key ? { key: s.key, dir: -cur.dir } : { key: s.key, dir: s.dir }));
 
+  const tools = [
+    { label: "Rank allowances", onClick: () => setRankDlg(true), off: !table },
+    { label: "Import members", onClick: () => setImporting(true), off: members == null },
+    { label: "Download", onClick: () => setDownloading(true), off: !members?.length },
+  ];
+  const months = members && L.monthTotals(active, year);
+
   return html`<${MeContext.Provider} value=${me}>
     <main>
       <${Band} admin>
-        <${StaffHead} me=${me} title="Leave records" />
+        <${StaffHead} me=${me} title="Leave records" more=${tools} />
+        ${members ? html`<${AwayStrip} members=${active} day=${day} onDay=${setDay} />` : html`<div class="lt-strip-wait" />`}
+      <//>
+      <div class="lt-wrap">
+        ${grants?.length > 0 && html`<${ApprovalsPanel} grants=${grants} members=${members} onOpen=${() => setApproving(true)}
+          onDecided=${(emp) => { refreshOne(emp); loadGrants(); }} />`}
         <${Figures} right=${html`<${YearPick} value=${year} years=${years} onChange=${setYear} />`} items=${[
           { n: members ? active.length : null, label: active.length === 1 ? "active member" : "active members" },
-          ...KIND_LIST.map((k) => ({ n: members ? totals[k.key] : null, label: `${k.short.toLowerCase()} days taken`, cls: k.cls })),
+          ...KIND_LIST.map((k) => ({ n: members ? totals[k.key] : null, label: k.short, sub: "days taken", cls: k.cls, bars: months?.map((m) => m[k.key]) })),
         ]} />
-      <//>
+      </div>
       <div class="lt-wrap lt-admin">
         <div class="lt-admin-side">
-          ${grants?.length > 0 && html`<${ApprovalsButton} grants=${grants} onClick=${() => setApproving(true)} />`}
           <button type="button" class="lt-btn is-primary is-block in-dock" onClick=${() => setAdding(true)}><${PlusIcon} size=${18} /> Add member</button>
-          <div class="lt-tools">
-            <button type="button" onClick=${() => setRankDlg(true)} disabled=${!table}>Rank allowances</button>
-            <button type="button" onClick=${() => setImporting(true)} disabled=${members == null}>Import members</button>
-            <button type="button" class="in-dock" onClick=${() => setApproving(true)}>Approvals</button>
-            <button type="button" class="in-dock" onClick=${() => setLogOpen(true)}>Change log</button>
-            <button type="button" onClick=${() => setDownloading(true)} disabled=${!members?.length}>Download</button>
+          <div class="lt-tools in-dock">
+            ${tools.slice(0, 2).map((x) => html`<button key=${x.label} type="button" onClick=${x.onClick} disabled=${x.off}>${x.label}</button>`)}
+            <button type="button" onClick=${() => setApproving(true)}>Approvals</button>
+            <button type="button" onClick=${() => setLogOpen(true)}>Change log</button>
+            ${tools.slice(2).map((x) => html`<button key=${x.label} type="button" onClick=${x.onClick} disabled=${x.off}>${x.label}</button>`)}
           </div>
           ${tableErr && html`<div class="lt-error">Rank allowances couldn't load (${tableErr}). Reload to try again.</div>`}
         </div>
@@ -724,7 +882,7 @@ function AdminView() {
             ? html`<${SkeletonRows} label="Loading members" />`
             : list.length
               ? html`<${GlideList} order=${list.map((m) => m.emp_no)}>
-                  ${list.map((m, i) => html`<${MemberRow} key=${m.emp_no} i=${i} m=${m} year=${year} onOpen=${() => openSheet(m.emp_no)} />`)}
+                  ${list.map((m, i) => html`<${MemberRow} key=${m.emp_no} i=${i} m=${m} year=${year} onOpen=${() => openMember(m.emp_no)} />`)}
                 <//>`
               : members && html`<div class="lt-empty">
                   ${q ? `No members match “${q}”.` : "No members yet. Add the first one with Add member."}
@@ -781,7 +939,7 @@ function AdminView() {
           <${MemberForm} onCancel=${close} onSaved=${async (emp) => {
             close();
             await refreshOne(emp);
-            openSheet(emp, "allowance");
+            openMember(emp, "allowance");
           }} />`}
       <//>`}
     ${rankDlg && html`<${RankAllowances} members=${members || []} table=${table || {}} onClose=${() => setRankDlg(false)}
@@ -806,7 +964,7 @@ function LogDialog({ onClose }) {
 function LeftCell({ b }) {
   const k = L.KINDS[b.kind];
   const says = b.left == null ? `${k.short}: no allowance set` : b.over ? `${k.short}: ${L.fmtDays(-b.left)} over` : `${k.short}: ${L.fmtDays(b.left)} left`;
-  return html`<span class=${cx("lt-cell is-num", b.over && "is-over", b.left == null && "is-none")} title=${says}>
+  return html`<span class=${cx("lt-cell is-num", k.cls, b.over && "is-over", b.left == null && "is-none")} title=${says}>
     <span aria-hidden="true">${fig(b.left)}</span><span class="sr-only">${says}</span></span>`;
 }
 
@@ -815,13 +973,21 @@ function GlideList({ order, children }) {
   const ref = useGlide(order.join());
   return html`<div ref=${ref} class="lt-list is-rows">${children}</div>`;
 }
-/* Each station keeps one of five pastels, so a mixed list can be scanned. */
-const tint = (station) => {
-  const s = String(station || "").trim().toLowerCase();
-  let n = 0;
-  for (const c of s) n = (n * 31 + c.charCodeAt(0)) % 997;
-  return s ? `is-t${n % 5}` : "";
-};
+
+/* The leave officer's days: a dot under each for who's away (four at most),
+   and the day being looked at in a line that opens the list. */
+function AwayStrip({ members, day, onDay }) {
+  const today = L.todayISO(), rows = L.awayOn(members, day);
+  const names = rows.map(({ m }) => m.full_name.replace(/^(\S)\S*(?=\s)/, "$1.")).join(", ");
+  return html`<${DayStrip} value=${day} onPick=${onDay} cell=${(d) => {
+      const a = L.awayOn(members, d);
+      return { cls: "is-away", says: `${a.length || "nobody"} away`, under: html`<span class="lt-who">${a.slice(0, 4).map(({ m, e }) => html`<i key=${m.emp_no} class=${kindCls(e.kind)} />`)}</span>` };
+    }} />
+    <${Swap} k=${day + names} class="lt-daycard"><button type="button" class="lt-awayline" disabled=${!rows.length} onClick=${() => openSheet({ kind: "away", day, rows })}>
+      <span><b>${rows.length || "Nobody"} away ${day === today ? "today" : `on ${L.fmtDay(day)}`}</b><small>${names || "Everyone is off leave"}</small></span>
+      ${rows.length > 0 && html`<${ChevronIcon} size=${16} />`}
+    </button><//>`;
+}
 
 function MemberRow({ m, i = 0, year, onOpen }) {
   const s = L.summarise(m, year);
@@ -829,7 +995,7 @@ function MemberRow({ m, i = 0, year, onOpen }) {
   const stale = !!m.updated_at && L.isStale(m.updated_at);
   return html`<button type="button" data-k=${m.emp_no} style=${{ "--i": Math.min(i, 12) }}
     class=${cx("lt-member", !m.active && "is-inactive")} onClick=${onOpen}>
-    <span class=${cx("lt-roll", tint(m.station))} title=${m.roll_order ? "Place on the nominal roll" : ""}>${m.roll_order || "–"}</span>
+    <span class=${"lt-roll"} title=${m.roll_order ? "Place on the nominal roll" : ""}>${m.roll_order || "–"}</span>
     <span class="lt-member-main">
       <span class="lt-member-name">${m.full_name}</span>
       <span class="lt-member-sub">${m.emp_no}<span class="is-phone">${[rank, m.station].filter(Boolean).map((x) => ` · ${x}`).join("")}</span>${m.active ? "" : " · Inactive"}</span>
@@ -890,6 +1056,7 @@ function SignIn() {
           <h1 class="lt-title is-big"><${Split} text="Staff sign in" strong="sign in" /></h1>
           <p class="lt-lede">For the leave officer, the Assistant Superintendents and the Superintendent. Checking your own leave? You don't need to sign in: <a href="#">use your employment number</a>.</p>
         </div>
+        <div class="lt-dawned"><${Dawn} of=${9} lit=${email.trim() && password ? 9 : email.trim() || password ? 5 : 0} />
         <form class="lt-card" onSubmit=${submit} novalidate>
         <${Field} label="Email">
           <input ref=${emailRef} class="lt-input" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.currentTarget.value)} />
@@ -911,7 +1078,7 @@ function SignIn() {
         </div>
         ${error && html`<div class="lt-error" role="alert">${error}</div>`}
         <button type="submit" class="lt-btn is-primary is-lg is-block" disabled=${busy}>${busy ? html`<${Spinner} /> Signing in…` : html`Sign in <${ArrowIcon} />`}</button>
-        </form>
+        </form></div>
       </div>
     <//>
   </main>`;
@@ -976,8 +1143,8 @@ function MemberSheet({ member, table, initialYear, initialTab, jump, leaving, on
         <${YearPick} value=${year} years=${years} onChange=${setYear} />
       </div>`}
       ${tab === "leave" && html`<div key=${"l" + year} class="lt-swap">
-        <${Balances} sum=${sum} />
-        <div class="lt-card"><${Planner} entries=${member.entries} year=${year} /></div>
+        <${Balances} sum=${sum} name=${member.full_name} />
+        <div class="lt-card"><${Calendar} entries=${member.entries} year=${year} /></div>
         <button type="button" class="lt-btn is-primary is-block" onClick=${() => onAddLeave(year)}>Add leave</button>
         ${sum.entries.length
           ? html`<div class="lt-list">${sum.entries.map((e) => html`<${FoldRow} key=${e.id} leaving=${leaving.includes(e.id)}>
@@ -1601,23 +1768,31 @@ function DownloadDialog({ members, table, onClose }) {
 /* ============================================================= staff */
 /* Everyone signed in: who they are, their part, a new password, sign out. */
 const meName = (me) => me?.name || me?.email || "";
-function StaffHead({ me, title }) {
+function StaffHead({ me, title, more = [] }) {
+  const acts = [
+    { label: "Change password", onClick: () => openPassword(me) },
+    { label: "Sign out", onClick: async () => { await api.signOut(); showToast("Signed out"); } },
+  ];
   return html`<div class="lt-bandhead">
     <div>
       <h1 class="lt-title"><${Split} text=${title} /></h1>
       <p class="lt-meta"><span>Signed in as ${meName(me)}</span>${L.ROLES[me.role] ? html`<span> · ${L.ROLES[me.role].label}</span>` : ""}</p>
     </div>
     <div class="lt-bandacts">
-      <button type="button" class="lt-link" onClick=${() => openPassword(me)}>Change password</button>
-      <button type="button" class="lt-link" onClick=${async () => { await api.signOut(); showToast("Signed out"); }}>Sign out</button>
+      ${acts.map((x) => html`<button key=${x.label} type="button" class="lt-link" onClick=${x.onClick}>${x.label}</button>`)}
     </div>
+    <button type="button" class="lt-icon-btn lt-more" aria-label="More" title="More" onClick=${() => openSheet({ kind: "menu", items: [...more, ...acts] })}><${MoreIcon} /></button>
   </div>`;
 }
 
-/* A screen's few numbers, in a line across the band. */
+/* A screen's few numbers. One with `bars` shows its year in twelve columns. */
 function Figures({ items, right }) {
   return html`<div class="lt-figs">
-    <dl>${items.map((x) => html`<div key=${x.label} class=${x.cls}><dt>${x.label}</dt><dd>${fig(x.n)}</dd></div>`)}</dl>
+    <dl>${items.map((x) => html`<div key=${x.label} class=${x.cls}>
+      <dt>${x.label}</dt><dd>${x.n == null ? "–" : html`<${Digits} value=${fig(x.n)} />`}</dd>
+      ${x.sub && html`<dd class="lt-figs-sub">${x.sub}</dd>`}
+      ${x.bars && html`<dd class="lt-tiny" aria-hidden="true">${x.bars.map((v, i) => html`<i key=${i} style=${{ height: `${(v / Math.max(1, ...x.bars)) * 100}%` }} />`)}</dd>`}
+    </div>`)}</dl>
     ${right}
   </div>`;
 }
@@ -1825,23 +2000,43 @@ function StatusPill({ status }) {
   return html`<span class=${cx("lt-status", st.cls)}>${st.label}</span>`;
 }
 
-/* The leave officer's prompt: grants are waiting. */
-function ApprovalsButton({ grants, onClick }) {
+/* Grants waiting, on the leave officer's own page: the first one open to
+   decide, the rest a tap away. On blue, because all of it is departmental. */
+function ApprovalsPanel({ grants, members, onOpen, onDecided }) {
   const n = grants.length;
-  return html`<button type="button" class="lt-approvals" onClick=${onClick}>
-    <span class="lt-approvals-num" aria-hidden="true">${n}</span>
-    <span class="lt-approvals-text">
-      <b><span class="sr-only">${n} </span>${n === 1 ? "grant" : "grants"} of leave to approve</b>
-      <small>From ${andList(unique(grants.map((g) => g.granted_name)))}</small>
-    </span>
-    <${ChevronIcon} size=${13} />
-  </button>`;
+  const [open, setOpen] = useState(null); // an id, "none", or null for the first
+  const [gone, setGone] = useState([]);
+  const left = grants.filter((g) => !gone.includes(g.id)), at = open === "none" || left.some((g) => g.id === open) ? open : left[0]?.id;
+  return html`<section class="lt-panel" aria-label="Leave to approve">
+    <button type="button" class="lt-approvals" onClick=${onOpen}>
+      <span class="lt-approvals-text">
+        <b><span class="lt-approvals-num">${n}</span> ${n === 1 ? "grant" : "grants"} of leave to approve</b>
+        <small>From ${andList(unique(grants.map((g) => g.granted_name)))}</small>
+      </span>
+      <${ChevronIcon} size=${16} />
+    </button>
+    <div class="lt-list">${grants.slice(0, 5).map((g) => html`<${FoldRow} key=${g.id} leaving=${gone.includes(g.id)}>
+      <${GrantCard} g=${g} mode="approve" member=${(members || []).find((m) => m.emp_no === g.emp_no)} loading=${!members}
+        fold=${{ open: g.id === at, toggle: () => setOpen(g.id === at ? "none" : g.id) }}
+        onDone=${() => { setGone((l) => [...l, g.id]); setTimeout(() => onDecided(g.emp_no), 300); }} /><//>`)}</div>
+    ${n > 5 && html`<button type="button" class="lt-btn is-block" onClick=${onOpen}>See all ${n}</button>`}
+  </section>`;
+}
+
+/* The days asked for, in their weeks. They fill in when it's approved. */
+function GrantDays({ g, filled }) {
+  const days = L.datesIn(g.start_date, g.end_date);
+  return html`<div class=${cx("lt-reqs is-dept", filled && "is-filled")} role="img" aria-label=${`Departmental leave, ${L.fmtRange(g.start_date, g.end_date, true)}`}>
+    ${days.map((d, i) => html`<div key=${d} class=${cx("lt-d is-on is-waiting", i && "is-from", i < days.length - 1 && "is-to")}
+      style=${{ "--i": i, ...(i ? {} : { gridColumnStart: L.weekColumn(d) + 1 }) }}><span class="lt-c"><span>${+d.slice(8)}</span></span></div>`)}
+  </div>`;
 }
 
 /* One grant of leave. `mode`: "approve" (the leave officer decides),
-   "mine" (whoever granted it: withdraw while it waits) or "view" (read only). `member` (the officer's copy) adds their
-   balance and any leave it overlaps. */
-function GrantCard({ g, mode = "view", member, onDone }) {
+   "mine" (whoever granted it: withdraw while it waits) or "view" (read only).
+   `member` (the officer's copy) adds their balance and any leave it
+   overlaps. `fold` ({ open, toggle }) makes its top line open and close it. */
+function GrantCard({ g, mode = "view", member, loading, fold, onDone }) {
   const [remarks, setRemarks] = useState(g.remarks || []);
   // Loaded again: show what came back, not what was there before.
   useEffect(() => setRemarks(g.remarks || []), [g]);
@@ -1849,23 +2044,30 @@ function GrantCard({ g, mode = "view", member, onDone }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const approved = busy === "approved";
   const y = L.yearOf(g.start_date);
   const who = [g.emp_no, L.rankLabel(g.rank), g.station].filter(Boolean).join(" · ");
+  const span = L.daysInclusive(g.start_date, g.end_date);
   let balance = null, clash = null;
   if (mode === "approve" && member) {
     const b = L.summarise(member, y)[L.GRANT_KIND];
     const after = b.allowed == null ? null : L.roundHalf(b.left - g.days);
+    const now = approved ? after : b.left;
     balance = b.allowed == null
-      ? html`<span>No ${y} departmental allowance set. They've taken ${L.fmtDays(b.taken)}.</span>`
-      : html`<span class=${cx(after < 0 && "is-over")}>${y}: <b>${L.fmtNum(b.left)}</b> of ${L.fmtNum(b.allowed)} days left;
-          ${after < 0 ? html` this puts them <b>${L.fmtDays(-after)}</b> over.` : html` <b>${L.fmtNum(after)}</b> after this.`}</span>`;
-    clash = L.overlapping(member.entries, g);
+      ? html`<p class="lt-grant-bal">No ${y} departmental allowance set. They've taken ${L.fmtDays(b.taken)}, and this is ${L.fmtDays(g.days)}.</p>`
+      : html`<p class=${cx("lt-say lt-grant-bal", after < 0 && "is-over")}><b class="lt-big"><${Digits} value=${L.fmtNum(Math.abs(now))} /></b>
+          <span><b>${daysWord(now)} ${now < 0 ? "over" : approved ? "left now" : "left"} in ${y}, of ${L.fmtNum(b.allowed)}</b>
+            <small>${approved ? `${L.fmtNum(b.left)} before this leave.` : `This is ${L.fmtDays(g.days)}, ${after < 0 ? `which puts them ${L.fmtDays(-after)} over.` : `which leaves ${L.fmtNum(after)}.`}`}</small></span></p>`;
+    if (!approved) clash = L.overlapping(member.entries, g);
   }
   const approve = async () => {
     setBusy("approve");
     setError("");
     try {
       await api.approveGrant(g.id);
+      // Shown as what it does: the days fill in and the number left settles.
+      setBusy("approved");
+      if (!prefersReducedMotion()) await new Promise((r) => setTimeout(r, Math.min(span, 14) * 45 + 700));
       showToast(`Approved. It's on ${g.member_name || "their"}'s record.`);
       onDone?.("approved");
     } catch (err) {
@@ -1909,26 +2111,34 @@ function GrantCard({ g, mode = "view", member, onDone }) {
       ? `Withdrawn ${L.fmtStamp(g.decided_at)}`
       : `${g.status === "approved" ? "Approved" : "Not approved"}${mode === "mine" ? "" : ` by ${g.decided_by}`} ${L.fmtStamp(g.decided_at)}`
     : "";
-  return html`<div class="lt-grant">
-    <div class="lt-grant-top">
-      <div class="lt-grant-who">
-        <span class="lt-grant-name">${g.member_name}</span>
-        <span class="lt-grant-sub">${who}</span>
-      </div>
-      ${mode !== "approve" && html`<${StatusPill} status=${g.status} />`}
-    </div>
-    <div class="lt-grant-leave">
-      <${KindMark} kind=${L.GRANT_KIND} waiting=${g.status === "pending"} />
-      <span>Departmental leave, ${L.fmtRange(g.start_date, g.end_date, true)}</span>
-      <b>${L.fmtDays(g.days)}</b>
-    </div>
+  const top = html`<span class="lt-grant-who">
+      <span class="lt-grant-name">${g.member_name}</span>
+      <span class="lt-grant-sub">${who}</span>
+    </span>
+    ${mode === "approve"
+      ? html`<span class="lt-grant-when">${L.fmtRange(g.start_date, g.end_date, y !== L.currentYear())}<small>${L.fmtDays(g.days)}</small></span>`
+      : html`<${StatusPill} status=${g.status} />`}`;
+  const card = (body) => html`<div class=${cx("lt-grant", fold && "is-folding")}>
+    ${fold
+      ? html`<button type="button" class="lt-grant-top" aria-expanded=${fold.open ? "true" : "false"} onClick=${fold.toggle}>${top}</button>
+          <${Collapse} open=${fold.open}><div class="lt-grant-in">${body}</div><//>`
+      : html`<div class="lt-grant-top">${top}</div>${body}`}
+  </div>`;
+  return card(html`
+    ${mode === "approve" && span <= 42
+      ? html`<${GrantDays} g=${g} filled=${approved} />`
+      : html`<div class="lt-grant-leave">
+          <${KindBar} kind=${L.GRANT_KIND} waiting=${g.status === "pending" && !approved} />
+          <span>Departmental leave, ${L.fmtRange(g.start_date, g.end_date, true)}</span>
+          <b>${L.fmtDays(g.days)}</b>
+        </div>`}
+    ${balance}
     <div class="lt-grant-meta">${mode === "mine" ? "Sent" : `Granted by ${g.granted_name}`} ${L.fmtStamp(g.granted_at)}</div>
     ${g.note && html`<div class="lt-grant-note">${mode === "mine" ? "Your note: " : "Note: "}“${g.note}”</div>`}
     ${decided && html`<div class="lt-grant-meta">${decided}</div>`}
     ${g.status === "rejected" && g.reason && html`<div class="lt-grant-reason"><b>Why not:</b> ${g.reason}</div>`}
-    ${balance && html`<div class="lt-grant-bal">${balance}</div>`}
     ${clash && html`<div class="lt-grant-warn">Overlaps ${lower1(L.leaveText(clash))}, already on their record.</div>`}
-    ${mode === "approve" && member === undefined && html`<div class="lt-grant-warn">This member isn't in the list. Reload to check they're still here.</div>`}
+    ${mode === "approve" && !loading && member === undefined && html`<div class="lt-grant-warn">This member isn't in the list. Reload to check they're still here.</div>`}
     <${RemarkThread} items=${remarks} to=${{ emp_no: g.emp_no, request_id: g.id }} place="grant"
       onAdd=${(r) => setRemarks((x) => [...x, r])} onDelete=${(id) => setRemarks((x) => x.filter((r) => r.id !== id))} />
     ${mode === "approve" && html`
@@ -1946,12 +2156,12 @@ function GrantCard({ g, mode = "view", member, onDone }) {
                 ${busy === "reject" ? html`<${Spinner} /> Saving…` : "Don't approve"}</button>`
           : html`<button type="button" class="lt-btn" disabled=${!!busy} onClick=${() => setRejecting(true)}>Don't approve</button>
               <button type="button" class="lt-btn is-primary" disabled=${!!busy} onClick=${approve}>
-                ${busy === "approve" ? html`<${Spinner} /> Approving…` : "Approve"}</button>`}
+                ${busy === "approve" ? html`<${Spinner} /> Approving…` : approved ? html`<span class="lt-check"><${CheckIcon} size=${17} /></span> Approved` : "Approve"}</button>`}
       </div>`}
     ${mode === "mine" && g.status === "pending" && html`
       ${error && html`<div class="lt-error" role="alert">${error}</div>`}
       <button type="button" class="lt-btn is-sm" disabled=${!!busy} onClick=${withdraw}>${busy ? html`<${Spinner} /> Withdrawing…` : "Withdraw"}</button>`}
-  </div>`;
+  `);
 }
 
 /* The leave officer's approvals: what's waiting, oldest first, and what's
@@ -2081,7 +2291,7 @@ function GrantArea({ me }) {
 function GrantMemberRow({ m, i = 0, year, onOpen }) {
   const b = L.grantBalance(m, m.pending, year);
   return html`<button type="button" class="lt-member is-grant" data-k=${m.emp_no} style=${{ "--i": Math.min(i, 12) }} onClick=${onOpen}>
-    <span class=${cx("lt-roll", tint(m.station))}>${m.roll_order || "–"}</span>
+    <span class=${"lt-roll"}>${m.roll_order || "–"}</span>
     <span class="lt-member-main">
       <span class="lt-member-name">${m.full_name}</span>
       <span class="lt-member-sub">${[m.emp_no, L.rankLabel(m.rank), m.station].filter(Boolean).join(" · ")}</span>
@@ -2186,11 +2396,11 @@ function GrantSheet({ member, onClose, onSent }) {
         <div class="lt-meta">${meta}</div>
         <//>
         <div role="status">
-          <${Balance} b=${{ ...b, kind: L.GRANT_KIND }} title=${`Departmental leave in ${year}`} waiting=${b.waiting}>
+          <${Balance} b=${{ ...b, kind: L.GRANT_KIND }} wide title=${`Departmental leave in ${year}`} waiting=${b.waiting}>
             <b>${L.fmtNum(b.taken)}</b> taken${b.waiting ? html`, <b>${L.fmtNum(b.waiting)}</b> waiting for approval` : ""}${b.allowed != null ? `, of ${L.fmtNum(b.allowed)}` : ", no allowance set"}
           <//>
         </div>
-        <div class="lt-card"><${Planner} entries=${onPlanner} year=${year} pick=${picked} />
+        <div class="lt-card"><${Calendar} key=${year} entries=${onPlanner} year=${year} pick=${picked} />
         <${PlannerKey} kinds=${KIND_LIST.filter((k) => k.key === L.GRANT_KIND)} waiting=${waiting.length > 0} pick /></div>
         ${inYear.length > 0 && html`<div class="lt-list">
           ${inYear.map((e) => html`<div key=${e.id}>
@@ -2278,6 +2488,7 @@ function OverviewArea({ me }) {
   const rows = L.sortStats(scope.filter((r) => L.matches(r.m, q)), sort.key, sort.dir);
   const sum = (f) => L.roundHalf(scope.reduce((n, r) => n + f(r), 0));
   const groups = L.groupStats(scope, by);
+  const most = Math.max(1, ...groups.map((g) => g.perMember)); // the longest bar
   const sortBy = (key) => setSort((cur) => (cur.key === key ? { key, dir: -cur.dir } : { key, dir: sortDir(key) }));
   const member = open && (members || []).find((m) => m.emp_no === open);
   const [allMine, setAllMine] = useState(false);
@@ -2290,20 +2501,24 @@ function OverviewArea({ me }) {
   return html`
     <main>
       <${Band} admin>
-        <${StaffHead} me=${me} title="Division overview" />
-        <${Figures} right=${html`<${YearPick} value=${year} years=${years} onChange=${setYear} />`} items=${[
-          { n: members ? scope.length : null, label: `active members${station ? ` at ${station}` : ""}` },
-          ...KIND_LIST.map((k) => ({
-            n: members ? sum((r) => r[k.key].taken) : null, cls: k.cls,
-            label: `${k.short.toLowerCase()} days${members ? ` in ${plural(scope.reduce((n, r) => n + r[k.key].spells, 0), "spell")}` : ""}`,
-          })),
-          { n: grants ? grants.length : null, label: "granted, waiting for the leave officer" },
+        <${StaffHead} me=${me} title="Division overview" more=${[
+          { label: "Change log", onClick: () => setLogOpen(true) },
+          { label: "Download as a spreadsheet", onClick: download, off: !rows.length },
         ]} />
       <//>
       <div class="lt-wrap lt-over">
       <${Section} aria-label="Month by month">
-        <${SectionHead} title="Month by month" subtitle=${`Days taken in ${year}${station ? ` at ${station}` : ""}, in the month each spell starts`} right=${html`<${PlannerKey} />`} />
+        <${SectionHead} title="Month by month" subtitle=${`Days taken in ${year}${station ? ` at ${station}` : ""}, in the month each spell starts`}
+          right=${html`<${YearPick} value=${year} years=${years} onChange=${setYear} />`} />
         <${MonthChart} key=${year} members=${members && scope.map((r) => r.m)} year=${year} />
+        <${Figures} items=${[
+          { n: members ? scope.length : null, label: `active members${station ? ` at ${station}` : ""}` },
+          ...KIND_LIST.map((k) => ({
+            n: members ? sum((r) => r[k.key].taken) : null, cls: k.cls, label: k.short,
+            sub: members ? `days in ${plural(scope.reduce((n, r) => n + r[k.key].spells, 0), "spell")}` : "days",
+          })),
+          { n: grants ? grants.length : null, label: "waiting for the leave officer" },
+        ]} />
       <//>
       <${Section} id="lt-members" aria-label="Members">
         <${SectionHead} title=${`Leave taken in ${year}`} right=${html`<div class="lt-ov-actions">
@@ -2362,12 +2577,13 @@ function OverviewArea({ me }) {
                   <span role="cell" class="is-wide">${g.members}</span>
                   ${KIND_LIST.map((k) => html`<span key=${k.key} role="cell">${L.fmtNum(g[k.key])}</span>`)}
                   <span role="cell"><b>${L.fmtNum(g.total)}</b></span><span role="cell">${g.perMember.toFixed(1)}</span>
+                  <span class="lt-meter" aria-hidden="true">${KIND_LIST.map((k) => g[k.key] > 0 && html`<i key=${k.key} class=${k.cls} style=${{ width: `${(g[k.key] / g.members / most) * 100}%` }} />`)}</span>
                 </div>`)}
               </div>
-              <p class="lt-hint">Each: average days per member.</p>`
+              <p class="lt-hint">Each: average days per member, drawn as the bar, so a small station compares fairly with a large one.</p>`
             : html`<div class="lt-empty">${members ? "Nothing to show." : html`<${Spinner} />`}</div>`}
         <//>
-        <${Section} id="lt-waiting">
+        <${Section} id="lt-waiting" class="lt-panel">
           <${SectionHead} title="Waiting for the leave officer" subtitle="Departmental leave you or the Assistant Superintendents have granted, not yet approved" />
           ${grants == null
             ? !error && html`<div class="lt-empty"><${Spinner} /></div>`
@@ -2408,8 +2624,8 @@ function MonthChart({ members, year }) {
   if (!members) return html`<div class="lt-months is-loading" aria-hidden="true" />`;
   if (!top) return html`<div class="lt-empty">No leave recorded in ${year}.</div>`;
   return html`<div class="lt-card lt-monthcard">
-    <p class="lt-monthsay"><b>${L.fmtNum(months[i].total)}</b><span>${daysWord(months[i].total)} in ${L.MONTH_NAMES[i]}
-      <small>${says(months[i])}${picked == null ? " · the busiest month" : ""}</small></span></p>
+    <div class="lt-monthsay"><b><${Digits} value=${L.fmtNum(months[i].total)} /></b><${Swap} k=${i}><b>${daysWord(months[i].total)} in ${L.MONTH_NAMES[i]}</b>
+      <small>${says(months[i])}${picked == null ? " · the busiest month" : ""}</small><//></div>
     <div class="lt-months" role="group" aria-label=${`Days of leave by month, ${year}`}>
       ${months.map((m, x) => html`<button key=${m.name} type="button" class=${x === i ? "is-on" : ""} aria-pressed=${x === i ? "true" : "false"}
         aria-label=${`${L.MONTH_NAMES[x]}: ${says(m)}, ${L.fmtDays(m.total)} in all`} style=${{ "--i": x }}
@@ -2418,6 +2634,7 @@ function MonthChart({ members, year }) {
         <span class="lt-month-name">${m.name[0]}<span>${m.name.slice(1)}</span></span>
       </button>`)}
     </div>
+    <${PlannerKey} />
   </div>`;
 }
 
@@ -2437,7 +2654,7 @@ function OverviewRow({ r, pos, sortKey, onOpen }) {
     ${cell("rank", rank || "–", "is-wide is-text")}
     ${cell("station", m.station || "–", "is-wide is-text")}
     ${KIND_LIST.map((k) => html`
-      ${cell(k.key, L.fmtNum(r[k.key].taken), "is-num")}
+      ${cell(k.key, L.fmtNum(r[k.key].taken), `is-num ${k.cls}`)}
       ${cell(`${k.key}-spells`, r[k.key].spells, "is-num is-wide")}`)}
     ${cell(`${L.GRANT_KIND}-left`, fig(left), cx("is-num is-wide", r[L.GRANT_KIND].over && "is-over"))}
     ${cell("total", html`<b>${L.fmtNum(r.total)}</b>`, "is-num")}
@@ -2468,8 +2685,8 @@ function ViewSheet({ member, initialYear, pending = [], onGrant, onClose }) {
         <${YearPick} value=${year} years=${years} onChange=${setYear} />
       </div>
       <div key=${year} class="lt-swap">
-        <${Balances} sum=${sum} />
-        <div class="lt-card"><${Planner} entries=${[...member.entries, ...waiting]} year=${year} />
+        <${Balances} sum=${sum} name=${member.full_name} pending=${waiting} />
+        <div class="lt-card"><${Calendar} entries=${[...member.entries, ...waiting]} year=${year} />
           ${waiting.length > 0 && html`<${PlannerKey} waiting />`}</div>
         ${waiting.length > 0 && html`<div class="lt-list">${waiting.map((e) => html`<div key=${e.id}><${EntryRow} e=${e} /></div>`)}</div>`}
         ${sum.entries.length
@@ -2514,6 +2731,7 @@ function App() {
     ${view}
     <${Footer} pref=${pref} setPref=${setPref} />
     <${ToastHost} />
+    <${SheetHost} />
     <${PasswordHost} />
     <${ConfirmHost} />`;
 }
