@@ -69,6 +69,7 @@ for (const [name, br] of [["webkit", wk], ["chromium", cr]]) if (name === PART) 
   for (const role of ["member", "officer", "supt"]) {
     await p.goto(URL_ + "#" + role); await p.reload(); await pause(p, 1600);
     await shot(role);
+    if (name === "webkit") { await p.addStyleTag({ content: "#strip{display:none}" }); await pause(p, 200); await shot("clean-" + role); await p.reload(); await pause(p, 1300); }
     if (name === "webkit") await shot(role + "-full", { fullPage: true });
     await p.evaluate(axe);
     const v = await p.evaluate(async () => (await axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag22aa"] })).violations.map((v) => v.id + ": " + v.nodes.slice(0, 4).map((n) => n.target + " " + (n.any[0]?.message || "").slice(0, 130)).join(" | ")));

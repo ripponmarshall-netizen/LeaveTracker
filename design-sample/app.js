@@ -172,7 +172,7 @@ function monthHtml(list, m, pick) {
     ${Array.from({ length: n }, (_, i) => { const d = add(first, i), e = on(list, d); return `<div class="${dayCls(list, d)}${pick && e?.id === pick ? " pick" : ""}" ${i ? "" : `style="grid-column:${((wd(d) + 6) % 7) + 1}"`}><span class="c" data-c="${d}" ${e ? `role="img" aria-label="${says(e, d)}"` : ""}>${i + 1}</span></div>`; }).join("")}</div>`;
 }
 function yearHtml(list, pick) {
-  return `<div class="${pick ? "dim" : ""}">${MON.map((name, m) => { const first = `${YEAR}-${pad(m + 1)}-01`, n = new Date(Date.UTC(YEAR, m + 1, 0)).getUTCDate(), here = list.filter((e) => mon(e.a) <= m && mon(e.b) >= m).length;
+  return `<div class="${pick ? "dim" : ""}"><div class="yr axis" aria-hidden="true">${[1, 5, 10, 15, 20, 25, 30].map((d) => `<small style="grid-column:${d + 1}">${d}</small>`).join("")}</div>${MON.map((name, m) => { const first = `${YEAR}-${pad(m + 1)}-01`, n = new Date(Date.UTC(YEAR, m + 1, 0)).getUTCDate(), here = list.filter((e) => mon(e.a) <= m && mon(e.b) >= m).length;
     return `<button class="yr" data-m="${m}" aria-label="${MONTH[m]}, ${here ? `${here} ${here === 1 ? "spell" : "spells"} of leave` : "no leave"}. Open the month"><small>${name.slice(0, 3)}</small>${Array.from({ length: n }, (_, i) => { const d = add(first, i), w = wd(d) % 6 === 0; return `<span class="${dayCls(list, d)}${w ? " we" : ""}${pick && on(list, d)?.id === pick ? " pick" : ""}"><i class="c" data-c="${d}"></i></span>`; }).join("")}</button>`; }).join("")}</div>`;
 }
 /* The record itself, on its own page or in a sheet. */
