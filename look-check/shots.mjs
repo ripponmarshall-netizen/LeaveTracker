@@ -62,7 +62,7 @@ const tool = async (p, name) => { if (PART !== "old") { await btn(p, "More").cli
 
 if (PART === "new" || PART === "old") {
   let p = await open("");
-  await step("lookup", async () => { await shot(p, "lookup"); await shot(p, "lookup-full", true); await p.locator("#emp").fill("120"); await shot(p, "lookup-typing"); });
+  await step("lookup", async () => { await shot(p, "lookup"); await shot(p, "lookup-full", true); await p.locator("#emp").fill("120"); await shot(p, "lookup-typing"); say("dawn", await p.locator(".lt-dawn-dot.is-lit").count(), await p.locator(".lt-dawn .lt-sun").getAttribute("style").catch(() => "")); });
   await step("record", async () => { await p.locator("#emp").fill("12034"); await p.keyboard.press("Enter"); await p.waitForTimeout(1500); await shot(p, "record"); await shot(p, "record-full", true); });
   if (PART === "new") {
     await step("year", async () => { await p.getByRole("radio", { name: "Year" }).click(); await p.waitForTimeout(150); await p.screenshot({ path: `shots/${tag}-morph.png` }); await p.locator(".lt-calendar").scrollIntoViewIfNeeded(); await shot(p, "year"); await p.locator(".lt-entry").nth(1).click(); await shot(p, "year-focus"); });
@@ -98,7 +98,7 @@ if (PART === "new" || PART === "old") {
   await step("asupt", async () => { await shot(p, "asupt"); await shot(p, "asupt-full", true); await p.locator(".lt-member").nth(2).click(); await shot(p, "grant"); await p.locator(".lt-modal").evaluate((e) => (e.scrollTop = 9999)); await shot(p, "grant-2"); }); await p.context().close();
   p = await open("supt");
   await step("supt", async () => { await shot(p, "supt"); await shot(p, "supt-full", true); });
-  await step("picker", async () => { await p.locator(".lt-dock").getByRole("button", { name: "Grant leave" }).click(); await shot(p, "picker"); await p.locator(".lt-modal .lt-member").nth(3).click(); await shot(p, "suptgrant");
+  await step("picker", async () => { await p.locator(".lt-dock").getByRole("button", { name: "Grant leave" }).click(); await shot(p, "picker"); await p.locator(".lt-modal .lt-member").nth(0).click(); await shot(p, "suptgrant");
     const m = p.locator(".lt-modal.is-sheet"); await m.getByLabel("First day").fill("2026-10-12"); await m.getByLabel("Last day").fill("2026-10-16"); await m.locator(".lt-card").first().evaluate((e) => e.scrollIntoView({ block: "start" })); await shot(p, "suptgrant-2");
     await btn(m, "Send to the leave officer").click(); await p.waitForTimeout(1500); await p.locator("#lt-waiting").scrollIntoViewIfNeeded(); await p.waitForTimeout(3000); await shot(p, "suptwaiting"); });
   await step("view", async () => { await p.locator(".lt-orow").nth(1).click(); await p.waitForTimeout(500); await shot(p, "view"); }); await p.context().close();
@@ -106,7 +106,7 @@ if (PART === "new" || PART === "old") {
 if (PART === "desk") {
   const D = { viewport: { width: 1366, height: 860 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false };
   let p = await open("", D);
-  await step("lookup", async () => { await shot(p, "lookup"); await p.locator("#emp").fill("12034"); await p.keyboard.press("Enter"); await p.waitForTimeout(1500); await shot(p, "record", true); await p.getByRole("radio", { name: "Year" }).click(); await shot(p, "record-year", true); }); await p.context().close();
+  await step("lookup", async () => { await shot(p, "lookup"); await p.locator("#emp").fill("120"); await shot(p, "lookup-typing"); await p.locator("#emp").fill("12034"); await p.keyboard.press("Enter"); await p.waitForTimeout(1500); await shot(p, "record", true); await p.getByRole("radio", { name: "Year" }).click(); await shot(p, "record-year", true); }); await p.context().close();
   p = await open("officer", D); await step("officer", async () => { await shot(p, "officer", true); await p.locator(".lt-member").nth(3).click(); await shot(p, "sheet"); await esc(p); }); await p.context().close();
   p = await open("supt", D); await step("supt", async () => { await shot(p, "supt", true); }); await p.context().close();
   p = await open("asp", D); await step("asupt", async () => { await shot(p, "asupt", true); }); await p.context().close();
