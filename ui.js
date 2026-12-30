@@ -113,14 +113,13 @@ export function Digits({ value }) {
    settle (transitions.dev, "Text states swap"). `k` says what's showing. */
 export function Swap({ k, class: cls, children }) {
   const [shown, setShown] = useState({ k, children });
-  const out = shown.k !== k;
+  const out = shown.k !== k && !prefersReducedMotion();
   useEffect(() => {
-    if (!out) return;
-    if (prefersReducedMotion()) return setShown({ k, children });
+    if (!out) return void (shown.k !== k && setShown({ k, children }));
     const t = setTimeout(() => setShown({ k, children }), 140);
     return () => clearTimeout(t);
   }, [k, out]);
-  return html`<div class=${cx("lt-swapper", cls)} aria-live="polite"><div key=${shown.k} class=${cx(out && "is-out")}>${out ? shown.children : children}</div></div>`;
+  return html`<div class=${cx("lt-swapper", cls)} aria-live="polite"><div key=${out ? shown.k : k} class=${cx(out && "is-out")}>${out ? shown.children : children}</div></div>`;
 }
 
 /* ----- the sun ----- */
