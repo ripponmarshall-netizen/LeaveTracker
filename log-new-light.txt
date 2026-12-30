@@ -1,0 +1,5 @@
+dawn 3 --sink: 13.6px;
+axe new-light sheet-2 
+  color-contrast: .is-full > button[data-seg="true"][role="radio"][type="button"]:nth-child(2) Element has insufficient color contrast of 1.18 (foreground color: #ffffff, background color: #ececea, font size: 11.3pt (15px), font weight | div[aria-label="Calendar"] > button[data-seg="true"][role="radio"][type="button"]:nth-child(2) Element has insufficient color contrast of 1.18 (foreground color: #ffffff, background color: #ececea, font size: 11.3pt (15px), font weight
+after approving: 2 grants of leave to approve From Asst. Supt. M. Henry
+finished new-light

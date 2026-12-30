@@ -1,0 +1,4 @@
+reduce motion record running: 0
+reduce motion officer running: 0
+reduce motion supt running: 0
+finished reduce-light

@@ -1,0 +1,5 @@
+dawn 3 --sink: 13.6px;
+axe new-dark sheet-2 
+  color-contrast: .is-full > button[data-seg="true"][role="radio"][type="button"]:nth-child(2) Element has insufficient color contrast of 1.26 (foreground color: #161619, background color: #2a2a31, font size: 11.3pt (15px), font weight | .lt-inline > .is-small.lt-seg[aria-label="Year"] > button[data-seg="true"][role="radio"][type="button"]:nth-child(3) Element has insufficient color contrast of 1.06 (foreground color: #161619, background color: #1c1c21, font size: 11.3pt (15px), font weight | div[aria-label="Calendar"] > button[data-seg="true"][role="radio"][type="button"]:nth-child(2) Element has insufficient color contrast of 1.26 (foreground color: #161619, background color: #2a2a31, font size: 11.3pt (15px), font weight
+after approving: 2 grants of leave to approve From Asst. Supt. M. Henry
+finished new-dark

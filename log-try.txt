@@ -1,0 +1,10 @@
+plain month: January 2027: no leave
+plain days: 3
+plain confirm: 0
+plain waiting: Damion Campbell, Tashana Williams, Andre Clarke
+plain officer: 3 grants of leave to approve From Asst. Supt. M. Henry and Supt. (demo)
+framed month: January 2027: no leave
+framed days: 3
+framed confirm: 0
+framed waiting: Damion Campbell, Tashana Williams, Andre Clarke
+framed officer: 3 grants of leave to approve From Asst. Supt. M. Henry and Supt. (demo)
